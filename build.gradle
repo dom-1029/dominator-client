@@ -7,10 +7,14 @@ group = project.maven_group
 
 base { archivesName = project.archives_base_name }
 
+loom {
+    accessWidenerPath = file("src/main/resources/dominator.accesswidener")
+}
+
 repositories {
     maven {
         name = 'Fabric'
-        url = 'https://maven.fabricmc.net/'
+        url = 'https://fabricmc.net'
     }
     mavenCentral()
 }
