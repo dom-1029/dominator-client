@@ -9,37 +9,55 @@ import java.util.Map;
 import net.minecraft.client.gui.Click;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.input.CharInput;
+import net.minecraft.client.input.KeyInput;
+import net.minecraft.registry.Registries;
 import net.minecraft.text.Text;
+import net.minecraft.util.Identifier;
+import org.lwjgl.glfw.GLFW;
 
 public final class DominatorScreen extends Screen {
-    private static final String[] TABS = { "MODULES", "PLAYERS", "STASHES", "DEEPSLATE", "LOGS" };
+    private static final String[] TABS = { "MODULES", "BLOCKS", "PLAYERS", "STASHES", "DEEPSLATE", "LOGS" };
 
     private static final String[] K_MOD = {
         "pvpEnabled", "pvpEnabled", "pvpEnabled", "pvpEnabled",
         "humanizerEnabled", "humanizerEnabled", "humanizerEnabled", "humanizerEnabled",
-        "detectorEnabled", "itemTagsEnabled", "itemTagsEnabled", "baseFinderEnabled",
+        "detectorEnabled", "itemTagsEnabled", "itemTagsEnabled",
+        "storageEspEnabled", "storageEspEnabled",
+        "blockEspEnabled", "blockEspEnabled",
+        "baseFinderEnabled",
         "deepslateEnabled", "deepslateEnabled", "deepslateEnabled"
     };
     private static final String[] K_FIELD = {
         "pvpRange", "pvpSmoothDeg", "pvpOnTargetRad", "pvpSprintReset",
         "reactionMsMax", "jitterRad", "pauseChance", "swingJitter",
-        "detectRadius", "itemTagRange", "itemTagScale", "baseMinScore",
+        "detectRadius", "itemTagRange", "itemTagScale",
+        "storageEspRange", "storageTracers",
+        "blockEspRange", "blockTracers",
+        "baseMinScore",
         "dsMinScore", "dsHideBelowY", "dsEntityLeaks"
     };
     private static final String[] K_LABEL = {
         "Attack range", "Turn speed", "Aim tolerance", "Sprint reset",
         "Reaction delay max", "Aim wobble", "Pause chance", "Swing jitter",
-        "Detect radius", "Item tag range", "Tag scale", "Min stash score",
+        "Detect radius", "Item tag range", "Tag scale",
+        "Storage range", "Storage tracers",
+        "Block ESP range", "Block tracers",
+        "Min stash score",
         "Min score", "Hide line Y", "Underground entities"
     };
-    private static final double[] K_MIN = { 2.5, 6, 0.02, 0, 100, 0, 0.0, 0, 32, 16, 0.40, 5, 5, -64, 0 };
-    private static final double[] K_MAX = { 4.0, 90, 0.30, 1, 600, 0.08, 0.50, 0.30, 512, 128, 2.00, 60, 60, 32, 1 };
-    private static final boolean[] K_BOOL = { false, false, false, true, false, false, false, false, false, false, false, false, false, false, true };
+    private static final double[] K_MIN = { 2.5, 6, 0.02, 0, 100, 0, 0.0, 0, 32, 16, 0.40, 16, 0, 16, 0, 5, 5, -64, 0 };
+    private static final double[] K_MAX = { 4.0, 90, 0.30, 1, 600, 0.08, 0.50, 0.30, 512, 128, 2.00, 256, 1, 160, 1, 60, 60, 32, 1 };
+    private static final boolean[] K_BOOL = { false, false, false, true, false, false, false, false, false, false, false, false, true, false, true, false, false, false, true };
 
     private final Map<String, int[]> rects = new HashMap<>();
     private int tab = 0;
     private double scroll = 0, maxScroll = 0;
     private String dragging = null;
+
+    private String blockInput = "";
+    private boolean inputFocused = false;
+    private String inputFeedback = "";
 
     public DominatorScreen() {
         super(Text.literal("Dominator Client"));
@@ -49,35 +67,31 @@ public final class DominatorScreen extends Screen {
     public void render(DrawContext ctx, int mouseX, int mouseY, float delta) {
         rects.clear();
 
-        // Dimmed backdrop + centered floating window
         ctx.fill(0, 0, width, height, 0x8808090C);
-        int winW = Math.min(540, width - 32);
-        int winH = Math.min(340, height - 32);
+        int winW = Math.min(560, width - 32);
+        int winH = Math.min(350, height - 32);
         int wx = (width - winW) / 2;
         int wy = (height - winH) / 2;
 
-        // Window body & 1px border
         ctx.fill(wx - 1, wy - 1, wx + winW + 1, wy + winH + 1, 0xFF262A36);
         ctx.fill(wx, wy, wx + winW, wy + winH, 0xF5111319);
 
-        // Header bar
         ctx.fill(wx, wy, wx + winW, wy + 30, 0xFF161922);
         ctx.fill(wx, wy + 29, wx + winW, wy + 30, 0xFF262A36);
         ctx.drawText(textRenderer, "DOMINATOR", wx + 12, wy + 11, 0xFF7C8CFF, true);
 
-        int tx = wx + 82;
+        int tx = wx + 80;
         for (int i = 0; i < TABS.length; i++) {
-            int w = textRenderer.getWidth(TABS[i]) + 12;
+            int w = textRenderer.getWidth(TABS[i]) + 10;
             boolean on = i == tab;
             ctx.fill(tx, wy + 7, tx + w, wy + 23, on ? 0xFF252B3D : 0x00000000);
             if (on) ctx.fill(tx, wy + 22, tx + w, wy + 23, 0xFF7C8CFF);
-            ctx.drawText(textRenderer, TABS[i], tx + 6, wy + 11, on ? 0xFFFFFFFF : 0xFF8B92A5, false);
+            ctx.drawText(textRenderer, TABS[i], tx + 5, wy + 11, on ? 0xFFFFFFFF : 0xFF8B92A5, false);
             rects.put("tab:" + i, new int[]{ tx, wy + 7, tx + w, wy + 23 });
-            tx += w + 4;
+            tx += w + 3;
         }
 
-        // Clear button on list tabs
-        if (tab >= 2) {
+        if (tab >= 3) {
             int cw = 42;
             int cx1 = wx + winW - cw - 10;
             int cy1 = wy + 7;
@@ -94,9 +108,10 @@ public final class DominatorScreen extends Screen {
         ctx.enableScissor(wx, wy + 30, wx + winW, wy + winH);
         switch (tab) {
             case 0: renderModules(ctx, left, right, top, bottom); break;
-            case 1: renderPlayers(ctx, left, right, top, bottom); break;
-            case 2: renderFindList(ctx, left, right, top, bottom, Scan.baseFinds, false); break;
-            case 3: renderDeep(ctx, left, right, top, bottom); break;
+            case 1: renderBlocksTab(ctx, left, right, top, bottom); break;
+            case 2: renderPlayers(ctx, left, right, top, bottom); break;
+            case 3: renderFindList(ctx, left, right, top, bottom, Scan.baseFinds, false); break;
+            case 4: renderDeep(ctx, left, right, top, bottom); break;
             default: renderEvents(ctx, left, right, top, bottom); break;
         }
         ctx.disableScissor();
@@ -162,6 +177,76 @@ public final class DominatorScreen extends Screen {
             y += cardH + 6;
         }
         maxScroll = Math.max(0, y + (int) scroll - bottom);
+    }
+
+    private void renderBlocksTab(DrawContext ctx, int left, int right, int top, int bottom) {
+        int y = top;
+
+        int addBtnW = 46;
+        int boxX2 = right - addBtnW - 6;
+        ctx.fill(left, y, boxX2, y + 18, inputFocused ? 0xFF1E2433 : 0xFF151821);
+        ctx.fill(left, y + 17, boxX2, y + 18, inputFocused ? 0xFF7C8CFF : 0xFF2A3040);
+        String shownText = blockInput.isEmpty() && !inputFocused
+                ? "Click to type block ID (e.g. obsidian, chest)..."
+                : blockInput + (inputFocused && (System.currentTimeMillis() / 500) % 2 == 0 ? "_" : "");
+        ctx.drawText(textRenderer, shownText, left + 6, y + 5, blockInput.isEmpty() && !inputFocused ? 0xFF6B7280 : 0xFFF3F4F6, false);
+        rects.put("blockInput", new int[]{ left, y, boxX2, y + 18 });
+
+        int addX1 = boxX2 + 6;
+        ctx.fill(addX1, y, right, y + 18, 0xFF1B4332);
+        ctx.drawText(textRenderer, "+ Add", addX1 + 8, y + 5, 0xFF6EE7B7, false);
+        rects.put("blockAdd", new int[]{ addX1, y, right, y + 18 });
+        y += 22;
+
+        if (!inputFeedback.isEmpty()) {
+            ctx.drawText(textRenderer, inputFeedback, left + 4, y, 0xFFFBBF24, false);
+            y += 12;
+        }
+
+        int listTop = y;
+        int drawY = listTop - (int) scroll;
+        int colGap = 6;
+        int colW = (right - left - colGap) / 2;
+
+        List<String> blocks = DominatorConfig.PRESET_ESP_BLOCKS;
+        for (int i = 0; i < blocks.size(); i += 2) {
+            if (drawY + 20 >= listTop - 10 && drawY <= bottom + 10) {
+                renderBlockCard(ctx, left, drawY, colW, blocks.get(i));
+                if (i + 1 < blocks.size()) {
+                    renderBlockCard(ctx, left + colW + colGap, drawY, colW, blocks.get(i + 1));
+                }
+            }
+            drawY += 22;
+        }
+        maxScroll = Math.max(0, drawY + (int) scroll - bottom);
+    }
+
+    private void renderBlockCard(DrawContext ctx, int x, int y, int w, String blockId) {
+        boolean active = DominatorConfig.enabledEspBlocks.contains(blockId);
+        ctx.fill(x, y, x + w, y + 19, active ? 0xFF18202C : 0xFF13161D);
+        ctx.fill(x, y, x + 2, y + 19, active ? 0xFF6EE7B7 : 0xFF2D3342);
+
+        int bx1 = x + 6;
+        int bx2 = x + 34;
+        ctx.fill(bx1, y + 4, bx2, y + 15, active ? 0xFF1B4332 : 0xFF232733);
+        ctx.drawText(textRenderer, active ? "ON" : "OFF", bx1 + 4, y + 5, active ? 0xFF6EE7B7 : 0xFF8B92A5, false);
+
+        String displayName = blockId.replace("_", " ");
+        ctx.drawText(textRenderer, displayName, x + 40, y + 6, active ? 0xFFF3F4F6 : 0xFF9CA3AF, false);
+        rects.put("espBlock:" + blockId, new int[]{ x, y, x + w, y + 19 });
+    }
+
+    private void submitCustomBlock() {
+        String clean = blockInput.trim().toLowerCase().replace("minecraft:", "").replace(" ", "_");
+        if (clean.isEmpty()) return;
+        Identifier id = Identifier.tryParse("minecraft:" + clean);
+        if (id == null || !Registries.BLOCK.containsId(id)) {
+            inputFeedback = "Unknown block: " + clean;
+            return;
+        }
+        DominatorConfig.addCustomEspBlock(clean);
+        inputFeedback = "Added & enabled: " + clean;
+        blockInput = "";
     }
 
     private void renderPlayers(DrawContext ctx, int left, int right, int top, int bottom) {
@@ -251,14 +336,28 @@ public final class DominatorScreen extends Screen {
         if (click.button() == 0) {
             double mx = click.x();
             double my = click.y();
+            inputFocused = false;
+
             for (Map.Entry<String, int[]> e : rects.entrySet()) {
                 int[] r = e.getValue();
                 if (mx < r[0] || mx > r[2] || my < r[1] || my > r[3]) continue;
                 String k = e.getKey();
+                if (k.equals("blockInput")) {
+                    inputFocused = true;
+                    return true;
+                }
+                if (k.equals("blockAdd")) {
+                    submitCustomBlock();
+                    return true;
+                }
+                if (k.startsWith("espBlock:")) {
+                    DominatorConfig.toggleEspBlock(k.substring(9));
+                    return true;
+                }
                 if (k.equals("clear")) {
-                    if (tab == 2) Scan.baseFinds.clear();
-                    else if (tab == 3) Scan.deepFinds.clear();
-                    else if (tab == 4) DominatorClient.EVENTS.clear();
+                    if (tab == 3) Scan.baseFinds.clear();
+                    else if (tab == 4) Scan.deepFinds.clear();
+                    else if (tab == 5) DominatorClient.EVENTS.clear();
                     scroll = 0;
                     return true;
                 }
@@ -285,6 +384,38 @@ public final class DominatorScreen extends Screen {
     }
 
     @Override
+    public boolean keyPressed(KeyInput input) {
+        if (tab == 1 && inputFocused) {
+            int key = input.key();
+            if (key == GLFW.GLFW_KEY_BACKSPACE && !blockInput.isEmpty()) {
+                blockInput = blockInput.substring(0, blockInput.length() - 1);
+                return true;
+            }
+            if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
+                submitCustomBlock();
+                return true;
+            }
+            if (key == GLFW.GLFW_KEY_ESCAPE) {
+                inputFocused = false;
+                return true;
+            }
+        }
+        return super.keyPressed(input);
+    }
+
+    @Override
+    public boolean charTyped(CharInput input) {
+        if (tab == 1 && inputFocused) {
+            int cp = input.codepoint();
+            if (cp >= 32 && cp < 127 && blockInput.length() < 40) {
+                blockInput += (char) cp;
+                return true;
+            }
+        }
+        return super.charTyped(input);
+    }
+
+    @Override
     public boolean mouseDragged(Click click, double dx, double dy) {
         if (dragging != null) {
             int[] r = rects.get("slider:" + dragging);
@@ -308,7 +439,7 @@ public final class DominatorScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mx, double my, double horizontal, double vertical) {
-        if (tab == 0 || tab == 2 || tab == 3) {
+        if (tab == 0 || tab == 1 || tab == 3 || tab == 4) {
             scroll = Math.max(0.0, Math.min(maxScroll, scroll - vertical * 18.0));
             return true;
         }
