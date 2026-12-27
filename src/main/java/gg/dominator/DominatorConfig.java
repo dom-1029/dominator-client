@@ -1,0 +1,117 @@
+package gg.dominator;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import net.fabricmc.loader.api.FabricLoader;
+
+public final class DominatorConfig {
+    // module switches
+    public static boolean pvpEnabled = true;
+    public static boolean humanizerEnabled = true;
+    public static boolean detectorEnabled = true;
+    public static boolean espEnabled = true;
+    public static boolean baseFinderEnabled = true;
+    public static boolean deepslateEnabled = true;
+
+    // pvp
+    public static double pvpRange = 3.0;
+    public static double pvpSmoothDeg = 24.0;
+    public static double pvpOnTargetRad = 0.10;
+    public static double pvpCooldownPad = 1.08;
+    public static boolean pvpSprintReset = true;
+
+    // humanizer
+    public static double reactionMsMin = 140;
+    public static double reactionMsMax = 320;
+    public static double jitterRad = 0.03;
+    public static double jitterHz = 5;
+    public static double pauseChance = 0.15;
+    public static double minMoveDeg = 0.6;
+    public static double swingJitter = 0.07;
+
+    // detector / esp
+    public static double detectRadius = 160;
+    public static boolean detectAnnounce = true;
+
+    // base finder
+    public static int baseMinScore = 5;
+
+    // deepslate
+    public static int dsMinScore = 8;
+    public static int dsHideBelowY = 0;
+    public static int dsMaxY = 16;
+    public static boolean dsShadow = true;
+    public static boolean dsLeaks = true;
+    public static boolean dsEntityLeaks = true;
+
+    // { field, title, risky }
+    public static final String[][] MODULES = {
+        { "pvpEnabled", "PvP", "1" },
+        { "humanizerEnabled", "Humanizer", "0" },
+        { "detectorEnabled", "Player Detector", "0" },
+        { "espEnabled", "ESP", "0" },
+        { "baseFinderEnabled", "Base Finder", "0" },
+        { "deepslateEnabled", "Deepslate Bypass", "0" }
+    };
+
+    private DominatorConfig() {}
+
+    private static Path path() {
+        return FabricLoader.getInstance().getConfigDir().resolve("dominator.json");
+    }
+
+    public static double num(String key) {
+        try { return DominatorConfig.class.getDeclaredField(key).getDouble(null); }
+        catch (Throwable t) { return 0; }
+    }
+
+    public static boolean flag(String key) {
+        try { return DominatorConfig.class.getDeclaredField(key).getBoolean(null); }
+        catch (Throwable t) { return false; }
+    }
+
+    public static void set(String key, double v) {
+        try {
+            Field f = DominatorConfig.class.getDeclaredField(key);
+            if (f.getType() == boolean.class) f.setBoolean(null, v > 0.5);
+            else if (f.getType() == int.class) f.setInt(null, (int) Math.round(v));
+            else f.setDouble(null, v);
+        } catch (Throwable ignored) {}
+    }
+
+    public static void save() {
+        try {
+            JsonObject o = new JsonObject();
+            for (Field f : DominatorConfig.class.getDeclaredFields()) {
+                if (!Modifier.isStatic(f.getModifiers()) || !Modifier.isPublic(f.getModifiers())) continue;
+                Class<?> t = f.getType();
+                if (t == boolean.class) o.addProperty(f.getName(), f.getBoolean(null));
+                else if (t == int.class) o.addProperty(f.getName(), f.getInt(null));
+                else if (t == double.class) o.addProperty(f.getName(), f.getDouble(null));
+            }
+            Files.writeString(path(), o.toString());
+        } catch (Throwable ignored) {}
+    }
+
+    public static void load() {
+        try {
+            Path p = path();
+            if (!Files.exists(p)) return;
+            JsonObject o = JsonParser.parseString(Files.readString(p)).getAsJsonObject();
+            for (Field f : DominatorConfig.class.getDeclaredFields()) {
+                if (!Modifier.isStatic(f.getModifiers()) || !Modifier.isPublic(f.getModifiers())) continue;
+                if (!o.has(f.getName())) continue;
+                Class<?> t = f.getType();
+                if (t == boolean.class) f.setBoolean(null, o.get(f.getName()).getAsBoolean());
+                else if (t == int.class) f.setInt(null, o.get(f.getName()).getAsInt());
+                else if (t == double.class) f.setDouble(null, o.get(f.getName()).getAsDouble());
+            }
+        } catch (Throwable ignored) {}
+    }
+}
