@@ -14,6 +14,9 @@ public final class DominatorHud implements HudElement {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.player == null || client.textRenderer == null || client.options.hudHidden) return;
 
+        // Render floating 3D-projected item nametags first so HUD stays on top
+        ItemTags.render(ctx, tickCounter.getTickProgress(true));
+
         int x = 8;
         int y = 8;
 
@@ -32,6 +35,7 @@ public final class DominatorHud implements HudElement {
         if (DominatorConfig.pvpEnabled) active.add("PvP");
         if (DominatorConfig.detectorEnabled) active.add("Radar");
         if (DominatorConfig.espEnabled) active.add("ESP");
+        if (DominatorConfig.itemTagsEnabled) active.add("Tags");
         if (DominatorConfig.baseFinderEnabled) active.add("Stash");
         if (DominatorConfig.deepslateEnabled) active.add("Deep");
 
