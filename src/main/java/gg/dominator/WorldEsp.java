@@ -8,9 +8,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import com.mojang.blaze3d.systems.RenderSystem;
-import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderContext;
-import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderEvents;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.entity.BarrelBlockEntity;
@@ -22,11 +19,8 @@ import net.minecraft.block.entity.FurnaceBlockEntity;
 import net.minecraft.block.entity.HopperBlockEntity;
 import net.minecraft.block.entity.ShulkerBoxBlockEntity;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.render.Camera;
-import net.minecraft.client.render.RenderLayer;
-import net.minecraft.client.render.VertexConsumer;
-import net.minecraft.client.render.VertexConsumerProvider;
-import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.registry.Registries;
 import net.minecraft.util.Identifier;
@@ -35,7 +29,6 @@ import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.chunk.ChunkSection;
 import net.minecraft.world.chunk.WorldChunk;
-import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
@@ -56,11 +49,19 @@ public final class WorldEsp {
     private static String lastBlockSig = "";
     private static int tickCounter = 0;
 
-    private WorldEsp() {}
+    private static final Vector3f TEMP_VEC = new Vector3f();
+    private static final Quaternionf INV_ROT = new Quaternionf();
+    private static final float[] BOX_X = new float[8];
+    private static final float[] BOX_Y = new float[8];
+    private static final boolean[] BOX_OK = new boolean[8];
 
-    public static void init() {
-        WorldRenderEvents.AFTER_ENTITIES.register(WorldEsp::onWorldRender);
-    }
+    private static final int[][] BOX_EDGES = {
+        {0, 1}, {1, 2}, {2, 3}, {3, 0}, // bottom
+        {4, 5}, {5, 6}, {6, 7}, {7, 4}, // top
+        {0, 4}, {1, 5}, {2, 6}, {3, 7}  // pillars
+    };
+
+    private WorldEsp() {}
 
     public static void markAllDirty() {
         CHUNK_CACHE.clear();
@@ -176,52 +177,45 @@ public final class WorldEsp {
 
     private static int colorForBlock(Block b) {
         String name = Registries.BLOCK.getId(b).getPath();
-        if (name.contains("diamond")) return 0xFF38BDF8;
-        if (name.contains("emerald")) return 0xFF34D399;
-        if (name.contains("ancient_debris") || name.contains("netherite")) return 0xFFF43F5E;
-        if (name.contains("gold")) return 0xFFFBBF24;
-        if (name.contains("iron")) return 0xFFE2E8F0;
-        if (name.contains("spawner")) return 0xFFEF4444;
-        if (name.contains("beacon")) return 0xFF22D3EE;
-        if (name.contains("end_portal") || name.contains("dragon")) return 0xFFA855F7;
-        return 0xFF60A5FA;
+        if (name.contains("diamond")) return 0xDD38BDF8;
+        if (name.contains("emerald")) return 0xDD34D399;
+        if (name.contains("ancient_debris") || name.contains("netherite")) return 0xDDF43F5E;
+        if (name.contains("gold")) return 0xDDFBBF24;
+        if (name.contains("iron")) return 0xDDE2E8F0;
+        if (name.contains("spawner")) return 0xDDEF4444;
+        if (name.contains("beacon")) return 0xDD22D3EE;
+        if (name.contains("end_portal") || name.contains("dragon")) return 0xDDA855F7;
+        return 0xDD60A5FA;
     }
 
     private static int colorForStorage(BlockEntity be) {
-        if (be instanceof ShulkerBoxBlockEntity) return 0xFFEC4899;
-        if (be instanceof EnderChestBlockEntity) return 0xFFA855F7;
-        if (be instanceof ChestBlockEntity) return 0xFFF59E0B;
-        if (be instanceof BarrelBlockEntity) return 0xFFFB923C;
+        if (be instanceof ShulkerBoxBlockEntity) return 0xDDEC4899;
+        if (be instanceof EnderChestBlockEntity) return 0xDDA855F7;
+        if (be instanceof ChestBlockEntity) return 0xDDF59E0B;
+        if (be instanceof BarrelBlockEntity) return 0xDDFB923C;
         if (be instanceof HopperBlockEntity || be instanceof DispenserBlockEntity || be instanceof FurnaceBlockEntity) {
-            return 0xFF94A3B8;
+            return 0xCC94A3B8;
         }
         return 0;
     }
 
-    private static void onWorldRender(WorldRenderContext context) {
+    public static void renderHud(DrawContext ctx, float tickDelta) {
         if (!DominatorConfig.storageEspEnabled && !DominatorConfig.blockEspEnabled) return;
         MinecraftClient client = MinecraftClient.getInstance();
-        if (client.world == null || client.player == null) return;
+        if (client.world == null || client.player == null || client.options.hudHidden) return;
 
-        MatrixStack matrices = context.matrices();
-        VertexConsumerProvider consumers = context.consumers();
-        if (matrices == null || consumers == null) return;
-
-        Camera camera = context.camera();
+        Camera camera = client.gameRenderer.getCamera();
         Vec3d camPos = camera.getCameraPos();
+        INV_ROT.set(camera.getRotation()).conjugate();
 
-        Quaternionf rot = camera.getRotation();
-        Vector3f look = new Vector3f(0, 0, -1).rotate(rot);
-        double tracerStartX = look.x * 0.5;
-        double tracerStartY = look.y * 0.5;
-        double tracerStartZ = look.z * 0.5;
+        int winW = client.getWindow().getScaledWidth();
+        int winH = client.getWindow().getScaledHeight();
+        float centerX = winW * 0.5f;
+        float centerY = winH * 0.5f;
 
-        RenderSystem.disableDepthTest();
-        VertexConsumer lineBuffer = consumers.getBuffer(RenderLayer.getLines());
-
-        matrices.push();
-        matrices.translate(-camPos.x, -camPos.y, -camPos.z);
-        Matrix4f mat = matrices.peek().getPositionMatrix();
+        float fov = client.gameRenderer.getFov(camera, tickDelta, true);
+        double tanHalfFov = Math.tan(Math.toRadians(fov * 0.5));
+        double aspect = (double) winW / Math.max(1.0, (double) winH);
 
         // 1. Render Storage ESP
         if (DominatorConfig.storageEspEnabled) {
@@ -240,15 +234,10 @@ public final class WorldEsp {
                         if (col == 0) continue;
 
                         BlockPos bp = be.getPos();
-                        double distSq = bp.getSquaredDistance(camPos);
-                        if (distSq > maxRangeSq) continue;
+                        if (bp.getSquaredDistance(camPos) > maxRangeSq) continue;
 
-                        drawBoxOutline(lineBuffer, mat, bp.getX(), bp.getY(), bp.getZ(), col);
-                        if (DominatorConfig.storageTracers) {
-                            drawTracer(lineBuffer, mat,
-                                    camPos.x + tracerStartX, camPos.y + tracerStartY, camPos.z + tracerStartZ,
-                                    bp.getX() + 0.5, bp.getY() + 0.5, bp.getZ() + 0.5, col);
-                        }
+                        renderBlockBoxAndTracer(ctx, bp, col, DominatorConfig.storageTracers,
+                                camPos, tanHalfFov, aspect, winW, winH, centerX, centerY);
                     }
                 }
             }
@@ -263,86 +252,100 @@ public final class WorldEsp {
                     BlockPos bp = tb.pos;
                     if (bp.getSquaredDistance(camPos) > maxRangeSq) continue;
 
-                    drawBoxOutline(lineBuffer, mat, bp.getX(), bp.getY(), bp.getZ(), tb.color);
-                    if (DominatorConfig.blockTracers) {
-                        drawTracer(lineBuffer, mat,
-                                camPos.x + tracerStartX, camPos.y + tracerStartY, camPos.z + tracerStartZ,
-                                bp.getX() + 0.5, bp.getY() + 0.5, bp.getZ() + 0.5, tb.color);
-                    }
+                    renderBlockBoxAndTracer(ctx, bp, tb.color, DominatorConfig.blockTracers,
+                            camPos, tanHalfFov, aspect, winW, winH, centerX, centerY);
+                }
+            }
+        }
+    }
+
+    private static void renderBlockBoxAndTracer(DrawContext ctx, BlockPos bp, int color, boolean tracer,
+                                                Vec3d camPos, double tanHalfFov, double aspect,
+                                                int winW, int winH, float centerX, float centerY) {
+        double bx = bp.getX();
+        double by = bp.getY();
+        double bz = bp.getZ();
+
+        // Project all 8 corners of the block
+        boolean anyVisible = false;
+        for (int c = 0; c < 8; c++) {
+            double cx = bx + ((c == 1 || c == 2 || c == 5 || c == 6) ? 1.0 : 0.0);
+            double cy = by + (c >= 4 ? 1.0 : 0.0);
+            double cz = bz + ((c == 2 || c == 3 || c == 6 || c == 7) ? 1.0 : 0.0);
+
+            TEMP_VEC.set((float) (cx - camPos.x), (float) (cy - camPos.y), (float) (cz - camPos.z));
+            INV_ROT.transform(TEMP_VEC);
+
+            if (TEMP_VEC.z >= -0.05f) {
+                BOX_OK[c] = false;
+                continue;
+            }
+            double depth = -TEMP_VEC.z;
+            double ndcX = TEMP_VEC.x / (depth * tanHalfFov * aspect);
+            double ndcY = TEMP_VEC.y / (depth * tanHalfFov);
+
+            BOX_X[c] = (float) ((ndcX + 1.0) * 0.5 * winW);
+            BOX_Y[c] = (float) ((1.0 - ndcY) * 0.5 * winH);
+            BOX_OK[c] = true;
+            if (ndcX >= -1.2 && ndcX <= 1.2 && ndcY >= -1.2 && ndcY <= 1.2) {
+                anyVisible = true;
+            }
+        }
+
+        if (anyVisible) {
+            for (int[] edge : BOX_EDGES) {
+                int a = edge[0];
+                int b = edge[1];
+                if (BOX_OK[a] && BOX_OK[b]) {
+                    drawLine2D(ctx, BOX_X[a], BOX_Y[a], BOX_X[b], BOX_Y[b], color);
                 }
             }
         }
 
-        matrices.pop();
-        RenderSystem.enableDepthTest();
+        if (tracer) {
+            TEMP_VEC.set((float) (bx + 0.5 - camPos.x), (float) (by + 0.5 - camPos.y), (float) (bz + 0.5 - camPos.z));
+            INV_ROT.transform(TEMP_VEC);
+
+            float tx, ty;
+            if (TEMP_VEC.z < -0.05f) {
+                double depth = -TEMP_VEC.z;
+                double ndcX = TEMP_VEC.x / (depth * tanHalfFov * aspect);
+                double ndcY = TEMP_VEC.y / (depth * tanHalfFov);
+                tx = (float) ((ndcX + 1.0) * 0.5 * winW);
+                ty = (float) ((1.0 - ndcY) * 0.5 * winH);
+            } else {
+                // Target is behind camera: point tracer toward the screen edge in that direction
+                float angle = (float) Math.atan2(-TEMP_VEC.y, TEMP_VEC.x);
+                float radius = Math.max(winW, winH);
+                tx = centerX + (float) Math.cos(angle) * radius;
+                ty = centerY + (float) Math.sin(angle) * radius;
+            }
+
+            int tracerCol = (color & 0x00FFFFFF) | 0x88000000;
+            drawLine2D(ctx, centerX, centerY, tx, ty, tracerCol);
+        }
     }
 
-    private static void drawTracer(VertexConsumer vc, Matrix4f mat,
-                                   double x1, double y1, double z1,
-                                   double x2, double y2, double z2, int argb) {
-        float r = ((argb >> 16) & 0xFF) / 255.0f;
-        float g = ((argb >> 8) & 0xFF) / 255.0f;
-        float b = (argb & 0xFF) / 255.0f;
-
-        float nx = (float) (x2 - x1);
-        float ny = (float) (y2 - y1);
-        float nz = (float) (z2 - z1);
-        float len = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
-        if (len > 0.0001f) {
-            nx /= len;
-            ny /= len;
-            nz /= len;
+    private static void drawLine2D(DrawContext ctx, float x1, float y1, float x2, float y2, int color) {
+        float dx = x2 - x1;
+        float dy = y2 - y1;
+        float len = (float) Math.sqrt(dx * dx + dy * dy);
+        if (len < 0.5f) return;
+        if (len > 2000.0f) {
+            float scale = 2000.0f / len;
+            x2 = x1 + dx * scale;
+            y2 = y1 + dy * scale;
+            dx = x2 - x1;
+            dy = y2 - y1;
+            len = 2000.0f;
         }
 
-        vc.vertex(mat, (float) x1, (float) y1, (float) z1).color(r, g, b, 0.85f).normal(nx, ny, nz);
-        vc.vertex(mat, (float) x2, (float) y2, (float) z2).color(r, g, b, 0.85f).normal(nx, ny, nz);
-    }
-
-    private static void drawBoxOutline(VertexConsumer vc, Matrix4f mat, double x, double y, double z, int argb) {
-        float r = ((argb >> 16) & 0xFF) / 255.0f;
-        float g = ((argb >> 8) & 0xFF) / 255.0f;
-        float b = (argb & 0xFF) / 255.0f;
-
-        float x1 = (float) x + 0.005f;
-        float y1 = (float) y + 0.005f;
-        float z1 = (float) z + 0.005f;
-        float x2 = (float) x + 0.995f;
-        float y2 = (float) y + 0.995f;
-        float z2 = (float) z + 0.995f;
-
-        // Bottom rectangle
-        line(vc, mat, x1, y1, z1, x2, y1, z1, r, g, b);
-        line(vc, mat, x2, y1, z1, x2, y1, z2, r, g, b);
-        line(vc, mat, x2, y1, z2, x1, y1, z2, r, g, b);
-        line(vc, mat, x1, y1, z2, x1, y1, z1, r, g, b);
-
-        // Top rectangle
-        line(vc, mat, x1, y2, z1, x2, y2, z1, r, g, b);
-        line(vc, mat, x2, y2, z1, x2, y2, z2, r, g, b);
-        line(vc, mat, x2, y2, z2, x1, y2, z2, r, g, b);
-        line(vc, mat, x1, y2, z2, x1, y2, z1, r, g, b);
-
-        // 4 vertical pillars
-        line(vc, mat, x1, y1, z1, x1, y2, z1, r, g, b);
-        line(vc, mat, x2, y1, z1, x2, y2, z1, r, g, b);
-        line(vc, mat, x2, y1, z2, x2, y2, z2, r, g, b);
-        line(vc, mat, x1, y1, z2, x1, y2, z2, r, g, b);
-    }
-
-    private static void line(VertexConsumer vc, Matrix4f mat,
-                             float x1, float y1, float z1,
-                             float x2, float y2, float z2,
-                             float r, float g, float b) {
-        float nx = x2 - x1;
-        float ny = y2 - y1;
-        float nz = z2 - z1;
-        float len = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
-        if (len > 0.0001f) {
-            nx /= len;
-            ny /= len;
-            nz /= len;
-        }
-        vc.vertex(mat, x1, y1, z1).color(r, g, b, 0.95f).normal(nx, ny, nz);
-        vc.vertex(mat, x2, y2, z2).color(r, g, b, 0.95f).normal(nx, ny, nz);
+        float angle = (float) Math.atan2(dy, dx);
+        var matrices = ctx.getMatrices();
+        matrices.pushMatrix();
+        matrices.translate(x1, y1);
+        matrices.rotate(angle);
+        ctx.fill(0, 0, (int) Math.ceil(len), 1, color);
+        matrices.popMatrix();
     }
 }
