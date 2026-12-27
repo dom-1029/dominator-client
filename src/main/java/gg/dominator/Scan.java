@@ -29,35 +29,23 @@ public final class Scan {
     public static final List<Find> deepFinds = new ArrayList<>();
     public static int chunksScanned, chunksPreMasked, shadowHits, leakHits, paintFloods;
 
-    private static final String[][] SHADOW_RULES = {
-        { "shulker_box", "6" }, { "ender_chest", "4" }, { "chest", "3" }, { "barrel", "3" },
-        { "hopper", "2" }, { "dispenser", "2" }, { "dropper", "2" },
-        { "furnace", "2" }, { "enchanting_table", "3" }, { "brewing_stand", "2" }, { "smithing_table", "2" },
-        { "anvil", "2" }, { "cauldron", "1" }, { "spawner", "3" }, { "beacon", "4" },
-        { "respawn_anchor", "3" }, { "lodestone", "2" }, { "player_head", "2" }, { "skull", "2" },
-        { "obsidian", "1" }, { "deepslate_bricks", "1" }, { "deepslate_tiles", "1" },
-        { "polished_deepslate", "1" }, { "chiseled_deepslate", "1" },
-        { "piston", "1" }, { "redstone_block", "1" }, { "observer", "1" },
-        { "glowstone", "1" }, { "sea_lantern", "1" }, { "shroomlight", "1" }
-    };
-
-    private static final String[][] LEAK_RULES = {
-        { "shulker_box", "5" }, { "chest", "4" }, { "barrel", "4" }, { "ender_chest", "3" },
-        { "hopper", "2" }, { "furnace", "2" }, { "anvil", "2" }, { "spawner", "4" },
-        { "obsidian", "2" }, { "deepslate_bricks", "2" }, { "deepslate_tiles", "2" },
-        { "polished_deepslate", "2" }, { "chiseled_deepslate", "2" },
-        { "cobblestone", "1" }, { "cobbled_deepslate", "1" }, { "end_stone", "2" },
-        { "stairs", "1" }, { "slab", "1" }, { "glass", "1" }, { "iron_bars", "1" },
-        { "chain", "1" }, { "ladder", "1" }, { "scaffolding", "1" }, { "rail", "1" },
-        { "redstone_block", "2" }, { "piston", "2" }, { "beacon", "4" }, { "respawn_anchor", "3" },
-        { "player_head", "2" }, { "skull", "2" }, { "glowstone", "1" }, { "sea_lantern", "1" }
+    // Only high-value stash/base blocks (no obsidian, stone bricks, or lights)
+    private static final String[][] STASH_RULES = {
+        { "shulker_box", "8" }, { "ender_chest", "5" }, { "chest", "3" }, { "barrel", "3" },
+        { "hopper", "2" }, { "spawner", "6" }, { "beacon", "6" },
+        { "respawn_anchor", "4" }, { "enchanting_table", "3" }, { "brewing_stand", "2" },
+        { "anvil", "2" }, { "player_head", "3" }
     };
 
     private static final String[] NATURAL = {
         "air", "stone", "granite", "diorite", "andesite", "tuff", "deepslate", "dirt", "gravel",
         "sand", "clay", "bedrock", "water", "lava", "_ore", "sculk", "copper", "calcite",
         "basalt", "amethyst", "dripstone", "moss", "mud", "snow", "ice", "pointed", "geode",
-        "leaves", "grass", "vine", "roots", "cave_", "trial_spawner", "vault", "budding"
+        "leaves", "grass", "vine", "roots", "cave_", "trial_spawner", "vault", "budding",
+        "obsidian", "crying_obsidian", "cobblestone", "netherrack", "blackstone", "quartz",
+        "glowstone", "magma", "soul_", "end_stone", "purpur", "chorus", "prismarine",
+        "wood", "log", "planks", "fence", "stairs", "slab", "wall", "glass", "terracotta",
+        "concrete", "wool", "carpet", "torch", "lantern", "rail", "minecart", "web"
     };
 
     private static IdentityHashMap<Block, Integer> baseW, shadowW, leakW;
@@ -92,9 +80,9 @@ public final class Scan {
         for (Block b : Registries.BLOCK) {
             String n = Registries.BLOCK.getId(b).getPath();
             names.put(b, n);
-            int bw = ruleWeight(SHADOW_RULES, n, 0);
+            int bw = ruleWeight(STASH_RULES, n, 0);
             if (bw > 0) baseW.put(b, bw);
-            shadowW.put(b, ruleWeight(SHADOW_RULES, n, 0));
+            shadowW.put(b, bw);
             leakW.put(b, leakWeight(n));
         }
     }
@@ -108,7 +96,7 @@ public final class Scan {
     }
 
     private static int leakWeight(String name) {
-        int w = ruleWeight(LEAK_RULES, name, 0);
+        int w = ruleWeight(STASH_RULES, name, 0);
         if (w > 0) return w;
         for (String nat : NATURAL) if (name.contains(nat)) return 0;
         return 1;
@@ -216,26 +204,25 @@ public final class Scan {
         }
 
         if (bf && baseScore >= DominatorConfig.baseMinScore) {
-            Find f = build(client, dim, cx, cz, baseScore, "base", baseParts, baseLead, maskedNow);
+            Find f = build(client, dim, cx, cz, baseScore, "stash", baseParts, baseLead, maskedNow);
             baseFinds.add(f);
-            if (baseFinds.size() > 200) baseFinds.remove(0);
-            DominatorClient.log("[base] " + baseScore + " @ " + baseLead[0] + ", " + baseLead[1] + ", " + baseLead[2] + " " + f.parts);
+            if (baseFinds.size() > 100) baseFinds.remove(0);
+            DominatorClient.log("Stash (" + baseScore + " pts) @ " + baseLead[0] + ", " + baseLead[1] + ", " + baseLead[2] + " [" + f.parts + "]");
         }
 
         if (ds) {
             if (DominatorConfig.dsShadow && shadowScore >= DominatorConfig.dsMinScore) {
                 shadowHits++;
-                Find f = build(client, dim, cx, cz, shadowScore, maskedNow ? "shadow (pre-masked)" : "shadow", shadowParts, shadowLead, maskedNow);
+                Find f = build(client, dim, cx, cz, shadowScore, maskedNow ? "pre-masked" : "shadow", shadowParts, shadowLead, maskedNow);
                 deepFinds.add(f);
-                DominatorClient.log("[deep] " + f.source + " " + shadowScore + " @ " + shadowLead[0] + ", " + shadowLead[1] + ", " + shadowLead[2] + " " + f.parts);
+                DominatorClient.log("Deepslate Hit (" + shadowScore + " pts) @ " + shadowLead[0] + ", " + shadowLead[1] + ", " + shadowLead[2]);
             }
             if (DominatorConfig.dsLeaks && leakScore >= DominatorConfig.dsMinScore) {
                 leakHits++;
-                Find f = build(client, dim, cx, cz, leakScore, "leaks", leakParts, leakLead, false);
+                Find f = build(client, dim, cx, cz, leakScore, "leak", leakParts, leakLead, false);
                 deepFinds.add(f);
-                DominatorClient.log("[deep] leaks " + leakScore + " @ " + leakLead[0] + ", " + leakLead[1] + ", " + leakLead[2] + " " + f.parts);
             }
-            if (deepFinds.size() > 200) while (deepFinds.size() > 200) deepFinds.remove(0);
+            if (deepFinds.size() > 100) while (deepFinds.size() > 100) deepFinds.remove(0);
             if (!maskedNow) {
                 pending.add(new Pending(chunk, dim, cx, cz, tickCounter + 40));
                 if (pending.size() > 64) pending.remove(0);
@@ -257,7 +244,7 @@ public final class Scan {
                               String source, Map<String, Integer> parts, int[] lead, boolean masked) {
         Find f = new Find();
         f.time = System.currentTimeMillis();
-        f.dim = dim;
+        f.dim = dim.replace("minecraft:", "");
         f.cx = cx;
         f.cz = cz;
         f.score = score;
@@ -274,7 +261,7 @@ public final class Scan {
         }
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<String, Integer> e : parts.entrySet()) {
-            if (sb.length() > 0) sb.append(' ');
+            if (sb.length() > 0) sb.append(", ");
             sb.append(e.getValue()).append("x ").append(e.getKey());
         }
         f.parts = sb.toString();
@@ -336,7 +323,6 @@ public final class Scan {
         }
         if (solid > 4000 && ((double) ds / Math.max(1, solid)) > 0.97) {
             paintFloods++;
-            DominatorClient.log("[deep] chunk " + p.cx + ", " + p.cz + " got painted over after load");
         }
     }
 }
