@@ -11,8 +11,8 @@ import net.minecraft.entity.ItemEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
-import org.joml.Matrix4f;
-import org.joml.Vector4f;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 public final class ItemTags {
     private static final class TagEntry {
@@ -38,23 +38,16 @@ public final class ItemTags {
 
         Camera camera = client.gameRenderer.getCamera();
         Vec3d camPos = camera.getPos();
+        Quaternionf invRot = new Quaternionf(camera.getRotation()).conjugate();
+
         double maxDist = DominatorConfig.itemTagRange;
         double maxDistSq = maxDist * maxDist;
 
         int winW = client.getWindow().getScaledWidth();
         int winH = client.getWindow().getScaledHeight();
-
-        // Build view-projection matrix from camera orientation & FOV
-        float yaw = camera.getYaw();
-        float pitch = camera.getPitch();
         double fov = client.options.getFov().getValue();
-        float aspect = (float) winW / Math.max(1.0f, (float) winH);
-
-        Matrix4f proj = new Matrix4f().perspective((float) Math.toRadians(fov), aspect, 0.05f, 1000.0f);
-        Matrix4f view = new Matrix4f()
-                .rotateX((float) Math.toRadians(pitch))
-                .rotateY((float) Math.toRadians(yaw + 180.0f));
-        Matrix4f vp = new Matrix4f(proj).mul(view);
+        double tanHalfFov = Math.tan(Math.toRadians(fov * 0.5));
+        double aspect = (double) winW / Math.max(1.0, (double) winH);
 
         List<TagEntry> tags = new ArrayList<>();
 
@@ -73,22 +66,25 @@ public final class ItemTags {
             double distSq = dx * dx + dy * dy + dz * dz;
             if (distSq > maxDistSq) continue;
 
-            Vector4f clip = new Vector4f((float) dx, (float) dy, (float) dz, 1.0f).mul(vp);
-            if (clip.w <= 0.001f) continue; // Behind camera
+            Vector3f local = new Vector3f((float) dx, (float) dy, (float) dz);
+            invRot.transform(local);
 
-            float ndcX = clip.x / clip.w;
-            float ndcY = clip.y / clip.w;
-            if (ndcX < -1.2f || ndcX > 1.2f || ndcY < -1.2f || ndcY > 1.2f) continue;
+            // In Minecraft camera space, forward is -Z
+            if (local.z >= -0.05f) continue;
+            double depth = -local.z;
 
-            int sx = (int) ((ndcX + 1.0f) * 0.5f * winW);
-            int sy = (int) ((1.0f - ndcY) * 0.5f * winH);
+            double ndcX = local.x / (depth * tanHalfFov * aspect);
+            double ndcY = local.y / (depth * tanHalfFov);
+            if (ndcX < -1.2 || ndcX > 1.2 || ndcY < -1.2 || ndcY > 1.2) continue;
+
+            int sx = (int) ((ndcX + 1.0) * 0.5 * winW);
+            int sy = (int) ((1.0 - ndcY) * 0.5 * winH);
 
             String name = stack.getName().getString();
             String label = stack.getCount() > 1 ? stack.getCount() + "x " + name : name;
             tags.add(new TagEntry(label, distSq, sx, sy));
         }
 
-        // Draw farthest tags first so closer ones render cleanly on top
         tags.sort((a, b) -> Double.compare(b.distSq, a.distSq));
 
         for (TagEntry t : tags) {
