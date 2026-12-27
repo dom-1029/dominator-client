@@ -14,13 +14,11 @@ public final class DominatorHud implements HudElement {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.player == null || client.textRenderer == null || client.options.hudHidden) return;
 
-        // Render floating 3D-projected item nametags first so HUD stays on top
         ItemTags.render(ctx, tickCounter.getTickProgress(true));
 
         int x = 8;
         int y = 8;
 
-        // Clean title pill with accent bar
         String title = "DOMINATOR";
         String ver = "1.0";
         int headerW = client.textRenderer.getWidth(title + " " + ver) + 14;
@@ -30,12 +28,13 @@ public final class DominatorHud implements HudElement {
         ctx.drawText(client.textRenderer, ver, x + 6 + client.textRenderer.getWidth(title + " "), y + 3, 0xFF7C8CFF, false);
         y += 17;
 
-        // Compact active module chips
         List<String> active = new ArrayList<>();
         if (DominatorConfig.pvpEnabled) active.add("PvP");
         if (DominatorConfig.detectorEnabled) active.add("Radar");
         if (DominatorConfig.espEnabled) active.add("ESP");
         if (DominatorConfig.itemTagsEnabled) active.add("Tags");
+        if (DominatorConfig.storageEspEnabled) active.add("Storage");
+        if (DominatorConfig.blockEspEnabled) active.add("Blocks");
         if (DominatorConfig.baseFinderEnabled) active.add("Stash");
         if (DominatorConfig.deepslateEnabled) active.add("Deep");
 
@@ -50,7 +49,6 @@ public final class DominatorHud implements HudElement {
             y += 16;
         }
 
-        // Nearby players radar list
         if (!DominatorConfig.detectorEnabled && !DominatorConfig.espEnabled) return;
 
         List<Detect.Rec> list = new ArrayList<>(Detect.tracked.values());
