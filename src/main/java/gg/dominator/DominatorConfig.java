@@ -16,6 +16,7 @@ public final class DominatorConfig {
     public static boolean humanizerEnabled = true;
     public static boolean detectorEnabled = true;
     public static boolean espEnabled = true;
+    public static boolean itemTagsEnabled = true;
     public static boolean baseFinderEnabled = true;
     public static boolean deepslateEnabled = true;
 
@@ -35,11 +36,12 @@ public final class DominatorConfig {
     public static double minMoveDeg = 0.6;
     public static double swingJitter = 0.07;
 
-    // detector / esp
+    // detector / esp / item tags
     public static double detectRadius = 160;
     public static boolean detectAnnounce = true;
+    public static double itemTagRange = 64;
 
-    // base finder (raised to 15 to ignore random single chests/blocks)
+    // base finder
     public static int baseMinScore = 15;
 
     // deepslate
@@ -56,6 +58,7 @@ public final class DominatorConfig {
         { "humanizerEnabled", "Humanizer", "0" },
         { "detectorEnabled", "Player Detector", "0" },
         { "espEnabled", "Player Glow ESP", "0" },
+        { "itemTagsEnabled", "Item Nametags", "0" },
         { "baseFinderEnabled", "Stash Finder", "0" },
         { "deepslateEnabled", "Deepslate Scanner", "0" }
     };
