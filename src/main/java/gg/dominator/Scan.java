@@ -1,6 +1,8 @@
 package gg.dominator;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
@@ -15,6 +17,7 @@ import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.registry.Registries;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.chunk.ChunkSection;
 import net.minecraft.world.chunk.WorldChunk;
 
 public final class Scan {
@@ -29,7 +32,9 @@ public final class Scan {
     public static final List<Find> deepFinds = new ArrayList<>();
     public static int chunksScanned, chunksPreMasked, shadowHits, leakHits, paintFloods;
 
-    // Only high-value stash/base blocks (no obsidian, stone bricks, or lights)
+    private static final int CHUNKS_PER_TICK = 4;
+    private static final Deque<WorldChunk> scanQueue = new ArrayDeque<>();
+
     private static final String[][] STASH_RULES = {
         { "shulker_box", "8" }, { "ender_chest", "5" }, { "chest", "3" }, { "barrel", "3" },
         { "hopper", "2" }, { "spawner", "6" }, { "beacon", "6" },
@@ -103,12 +108,16 @@ public final class Scan {
     }
 
     public static void onChunkLoad(ClientWorld world, WorldChunk chunk) {
-        try { scan(world, chunk); } catch (Throwable t) { fail(t); }
+        if (world == null || chunk == null) return;
+        if (!DominatorConfig.baseFinderEnabled && !DominatorConfig.deepslateEnabled) return;
+        if (scanQueue.size() < 256) {
+            scanQueue.addLast(chunk);
+        }
     }
 
     private static void scan(ClientWorld world, WorldChunk chunk) {
         MinecraftClient client = MinecraftClient.getInstance();
-        if (world == null || chunk == null || client.world != world) return;
+        if (world == null || chunk == null || client.world != world || chunk.isEmpty()) return;
         if (!DominatorConfig.baseFinderEnabled && !DominatorConfig.deepslateEnabled) return;
         ensureTables();
 
@@ -116,12 +125,11 @@ public final class Scan {
         int cz = chunk.getPos().z;
         String dim = world.getRegistryKey().getValue().toString();
         int bottom = world.getBottomY();
-        int top = world.getBottomY() + world.getHeight() - 1;
         int hideY = DominatorConfig.dsHideBelowY;
         int maxY = DominatorConfig.dsMaxY;
         boolean ds = DominatorConfig.deepslateEnabled;
         boolean bf = DominatorConfig.baseFinderEnabled;
-        int yTop = bf ? top : Math.max(maxY, hideY);
+        int yTop = bf ? (bottom + world.getHeight() - 1) : Math.max(maxY, hideY);
 
         Map<String, Integer> baseParts = new HashMap<>();
         Map<String, Integer> shadowParts = new HashMap<>();
@@ -130,49 +138,60 @@ public final class Scan {
         int[] baseLead = new int[3], shadowLead = new int[3], leakLead = new int[3];
         int solidBelow = 0, deepslateBelow = 0;
 
-        BlockPos.Mutable pos = new BlockPos.Mutable();
-        for (int y = bottom; y <= yTop; y++) {
-            boolean underHide = y <= hideY;
-            boolean inShadow = y <= maxY;
-            for (int x = 0; x < 16; x++) {
-                for (int z = 0; z < 16; z++) {
-                    BlockState st = chunk.getBlockState(pos.set(x, y, z));
-                    if (st.isAir()) continue;
-                    Block b = st.getBlock();
-                    String name = names.get(b);
-                    if (name == null) continue;
-                    if (bf) {
-                        Integer w = baseW.get(b);
-                        if (w != null && w > 0) {
-                            baseScore += w;
-                            addHit(baseParts, name);
-                            if (baseLead[0] == 0 && baseLead[1] == 0 && baseLead[2] == 0) {
-                                baseLead[0] = (cx << 4) + x; baseLead[1] = y; baseLead[2] = (cz << 4) + z;
-                            }
-                        }
-                    }
-                    if (ds) {
-                        if (underHide) {
-                            solidBelow++;
-                            if (name.equals("deepslate")) deepslateBelow++;
-                        }
-                        if (inShadow) {
-                            Integer w = shadowW.get(b);
+        ChunkSection[] sections = chunk.getSectionArray();
+        for (int sIdx = 0; sIdx < sections.length; sIdx++) {
+            ChunkSection sec = sections[sIdx];
+            if (sec == null || sec.isEmpty()) continue;
+
+            int secBaseY = bottom + (sIdx << 4);
+            if (secBaseY > yTop) break;
+
+            for (int sy = 0; sy < 16; sy++) {
+                int y = secBaseY + sy;
+                if (y > yTop) break;
+                boolean underHide = y <= hideY;
+                boolean inShadow = y <= maxY;
+
+                for (int x = 0; x < 16; x++) {
+                    for (int z = 0; z < 16; z++) {
+                        BlockState st = sec.getBlockState(x, sy, z);
+                        if (st.isAir()) continue;
+                        Block b = st.getBlock();
+                        String name = names.get(b);
+                        if (name == null) continue;
+                        if (bf) {
+                            Integer w = baseW.get(b);
                             if (w != null && w > 0) {
-                                shadowScore += w;
-                                addHit(shadowParts, name);
-                                if (shadowLead[0] == 0 && shadowLead[1] == 0 && shadowLead[2] == 0) {
-                                    shadowLead[0] = (cx << 4) + x; shadowLead[1] = y; shadowLead[2] = (cz << 4) + z;
+                                baseScore += w;
+                                addHit(baseParts, name);
+                                if (baseLead[0] == 0 && baseLead[1] == 0 && baseLead[2] == 0) {
+                                    baseLead[0] = (cx << 4) + x; baseLead[1] = y; baseLead[2] = (cz << 4) + z;
                                 }
                             }
                         }
-                        if (underHide && DominatorConfig.dsLeaks) {
-                            Integer w = leakW.get(b);
-                            if (w != null && w > 0) {
-                                leakScore += w;
-                                addHit(leakParts, name);
-                                if (leakLead[0] == 0 && leakLead[1] == 0 && leakLead[2] == 0) {
-                                    leakLead[0] = (cx << 4) + x; leakLead[1] = y; leakLead[2] = (cz << 4) + z;
+                        if (ds) {
+                            if (underHide) {
+                                solidBelow++;
+                                if (name.equals("deepslate")) deepslateBelow++;
+                            }
+                            if (inShadow) {
+                                Integer w = shadowW.get(b);
+                                if (w != null && w > 0) {
+                                    shadowScore += w;
+                                    addHit(shadowParts, name);
+                                    if (shadowLead[0] == 0 && shadowLead[1] == 0 && shadowLead[2] == 0) {
+                                        shadowLead[0] = (cx << 4) + x; shadowLead[1] = y; shadowLead[2] = (cz << 4) + z;
+                                    }
+                                }
+                            }
+                            if (underHide && DominatorConfig.dsLeaks) {
+                                Integer w = leakW.get(b);
+                                if (w != null && w > 0) {
+                                    leakScore += w;
+                                    addHit(leakParts, name);
+                                    if (leakLead[0] == 0 && leakLead[1] == 0 && leakLead[2] == 0) {
+                                        leakLead[0] = (cx << 4) + x; leakLead[1] = y; leakLead[2] = (cz << 4) + z;
+                                    }
                                 }
                             }
                         }
@@ -271,7 +290,21 @@ public final class Scan {
     public static void onTick(MinecraftClient client) {
         try {
             tickCounter++;
-            if (client.player == null || client.world == null) return;
+            if (client.player == null || client.world == null) {
+                scanQueue.clear();
+                return;
+            }
+
+            // Process up to 4 queued chunks per tick so Riptide/TP never freezes the game
+            int processed = 0;
+            while (!scanQueue.isEmpty() && processed < CHUNKS_PER_TICK) {
+                WorldChunk next = scanQueue.pollFirst();
+                if (next != null && !next.isEmpty()) {
+                    scan(client.world, next);
+                    processed++;
+                }
+            }
+
             if (DominatorConfig.deepslateEnabled && DominatorConfig.dsLeaks
                     && DominatorConfig.dsEntityLeaks && tickCounter % 40 == 0) {
                 refreshEntityLeaks(client);
@@ -306,18 +339,25 @@ public final class Scan {
     }
 
     private static void evaluateLatePaint(MinecraftClient client, Pending p) {
-        if (client.world == null || p.chunk == null) return;
+        if (client.world == null || p.chunk == null || p.chunk.isEmpty()) return;
         int hideY = DominatorConfig.dsHideBelowY;
         int bottom = client.world.getBottomY();
         int solid = 0, ds = 0;
-        BlockPos.Mutable pos = new BlockPos.Mutable();
-        for (int y = bottom; y <= hideY; y++) {
-            for (int x = 0; x < 16; x++) {
-                for (int z = 0; z < 16; z++) {
-                    BlockState st = p.chunk.getBlockState(pos.set(x, y, z));
-                    if (st.isAir()) continue;
-                    solid++;
-                    if (st.getBlock() == net.minecraft.block.Blocks.DEEPSLATE) ds++;
+        ChunkSection[] sections = p.chunk.getSectionArray();
+        for (int sIdx = 0; sIdx < sections.length; sIdx++) {
+            ChunkSection sec = sections[sIdx];
+            if (sec == null || sec.isEmpty()) continue;
+            int secBaseY = bottom + (sIdx << 4);
+            if (secBaseY > hideY) break;
+            for (int sy = 0; sy < 16; sy++) {
+                if (secBaseY + sy > hideY) break;
+                for (int x = 0; x < 16; x++) {
+                    for (int z = 0; z < 16; z++) {
+                        BlockState st = sec.getBlockState(x, sy, z);
+                        if (st.isAir()) continue;
+                        solid++;
+                        if (st.getBlock() == net.minecraft.block.Blocks.DEEPSLATE) ds++;
+                    }
                 }
             }
         }
