@@ -40,6 +40,7 @@ public final class DominatorConfig {
     public static double detectRadius = 160;
     public static boolean detectAnnounce = true;
     public static double itemTagRange = 64;
+    public static double itemTagScale = 0.85;
 
     // base finder
     public static int baseMinScore = 15;
