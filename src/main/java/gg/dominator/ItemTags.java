@@ -9,7 +9,6 @@ import net.minecraft.client.render.Camera;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.item.ItemStack;
-import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
@@ -37,7 +36,7 @@ public final class ItemTags {
         if (client.options.hudHidden) return;
 
         Camera camera = client.gameRenderer.getCamera();
-        Vec3d camPos = camera.getPos();
+        Vec3d camPos = client.player.getCameraPosVec(tickDelta);
         Quaternionf invRot = new Quaternionf(camera.getRotation()).conjugate();
 
         double maxDist = DominatorConfig.itemTagRange;
@@ -56,9 +55,10 @@ public final class ItemTags {
             ItemStack stack = itemEntity.getStack();
             if (stack.isEmpty()) continue;
 
-            double ix = MathHelper.lerp(tickDelta, itemEntity.lastRenderX, itemEntity.getX());
-            double iy = MathHelper.lerp(tickDelta, itemEntity.lastRenderY, itemEntity.getY()) + itemEntity.getHeight() + 0.35;
-            double iz = MathHelper.lerp(tickDelta, itemEntity.lastRenderZ, itemEntity.getZ());
+            Vec3d itemPos = itemEntity.getLerpedPos(tickDelta);
+            double ix = itemPos.x;
+            double iy = itemPos.y + itemEntity.getHeight() + 0.35;
+            double iz = itemPos.z;
 
             double dx = ix - camPos.x;
             double dy = iy - camPos.y;
