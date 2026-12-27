@@ -9,6 +9,16 @@ import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.render.RenderTickCounter;
 
 public final class DominatorHud implements HudElement {
+    private static final class ActiveEntry {
+        final String name;
+        final int accent;
+
+        ActiveEntry(String name, int accent) {
+            this.name = name;
+            this.accent = accent;
+        }
+    }
+
     @Override
     public void render(DrawContext ctx, RenderTickCounter tickCounter) {
         MinecraftClient client = MinecraftClient.getInstance();
@@ -18,55 +28,76 @@ public final class DominatorHud implements HudElement {
         WorldEsp.renderHud(ctx, tickDelta);
         ItemTags.render(ctx, tickDelta);
 
-        int x = 8;
-        int y = 8;
+        int winW = client.getWindow().getScaledWidth();
+
+        // --- TOP-LEFT: Clean Watermark & Organized Vertical Module List ---
+        int lx = 10;
+        int ly = 10;
 
         String title = "DOMINATOR";
-        String ver = "1.0";
-        int headerW = client.textRenderer.getWidth(title + " " + ver) + 14;
-        ctx.fill(x, y, x + headerW, y + 14, 0xB00D0F14);
-        ctx.fill(x, y, x + 2, y + 14, 0xFF7C8CFF);
-        ctx.drawText(client.textRenderer, title, x + 6, y + 3, 0xFFFFFFFF, true);
-        ctx.drawText(client.textRenderer, ver, x + 6 + client.textRenderer.getWidth(title + " "), y + 3, 0xFF7C8CFF, false);
-        y += 17;
+        String tag = "CLIENT";
+        int titleW = client.textRenderer.getWidth(title);
+        int tagW = client.textRenderer.getWidth(tag);
+        int headerW = titleW + tagW + 18;
 
-        List<String> active = new ArrayList<>();
-        if (DominatorConfig.pvpEnabled) active.add("PvP");
-        if (DominatorConfig.detectorEnabled) active.add("Radar");
-        if (DominatorConfig.espEnabled) active.add("ESP");
-        if (DominatorConfig.itemTagsEnabled) active.add("Tags");
-        if (DominatorConfig.storageEspEnabled) active.add("Storage");
-        if (DominatorConfig.blockEspEnabled) active.add("Blocks");
-        if (DominatorConfig.baseFinderEnabled) active.add("Stash");
-        if (DominatorConfig.deepslateEnabled) active.add("Deep");
+        ctx.fill(lx, ly, lx + headerW, ly + 16, 0xCC0D0F14);
+        ctx.fill(lx, ly, lx + 2, ly + 16, 0xFF7C8CFF);
+        ctx.drawText(client.textRenderer, title, lx + 7, ly + 4, 0xFFF3F4F6, true);
+        ctx.drawText(client.textRenderer, tag, lx + 11 + titleW, ly + 4, 0xFF7C8CFF, false);
+        ly += 19;
 
-        if (!active.isEmpty()) {
-            int cx = x;
-            for (String tag : active) {
-                int tw = client.textRenderer.getWidth(tag) + 8;
-                ctx.fill(cx, y, cx + tw, y + 12, 0x990D0F14);
-                ctx.drawText(client.textRenderer, tag, cx + 4, y + 2, 0xFF6EE7B7, false);
-                cx += tw + 3;
-            }
-            y += 16;
+        List<ActiveEntry> modules = new ArrayList<>();
+        if (DominatorConfig.pvpEnabled) modules.add(new ActiveEntry("PvP Combat", 0xFFFF7B72));
+        if (DominatorConfig.storageEspEnabled) modules.add(new ActiveEntry("Storage ESP", 0xFFF59E0B));
+        if (DominatorConfig.blockEspEnabled) modules.add(new ActiveEntry("Block ESP", 0xFF38BDF8));
+        if (DominatorConfig.itemTagsEnabled) modules.add(new ActiveEntry("Item Nametags", 0xFFA78BFA));
+        if (DominatorConfig.espEnabled) modules.add(new ActiveEntry("Player Glow", 0xFF6EE7B7));
+        if (DominatorConfig.detectorEnabled) modules.add(new ActiveEntry("Player Radar", 0xFF6EE7B7));
+        if (DominatorConfig.baseFinderEnabled) modules.add(new ActiveEntry("Stash Finder", 0xFFFBBF24));
+        if (DominatorConfig.deepslateEnabled) modules.add(new ActiveEntry("Deepslate Scan", 0xFF94A3B8));
+
+        for (int i = 0; i < modules.size(); i++) {
+            ActiveEntry m = modules.get(i);
+            int rowW = client.textRenderer.getWidth(m.name) + 14;
+            ctx.fill(lx, ly, lx + rowW, ly + 13, 0xA80D0F14);
+            ctx.fill(lx, ly, lx + 2, ly + 13, m.accent);
+            ctx.drawText(client.textRenderer, m.name, lx + 7, ly + 3, 0xFFE5E7EB, false);
+            ly += 14;
         }
 
+        // --- TOP-RIGHT: Dedicated Player Radar Card ---
         if (!DominatorConfig.detectorEnabled && !DominatorConfig.espEnabled) return;
 
-        List<Detect.Rec> list = new ArrayList<>(Detect.tracked.values());
-        list.sort((a, b) -> Double.compare(a.dist, b.dist));
-        int shown = 0;
-        for (Detect.Rec r : list) {
-            if (r.dist > DominatorConfig.detectRadius) continue;
-            if (shown >= 6) break;
+        List<Detect.Rec> players = new ArrayList<>(Detect.tracked.values());
+        players.removeIf(r -> r.dist > DominatorConfig.detectRadius);
+        if (players.isEmpty()) return;
+
+        players.sort((a, b) -> Double.compare(a.dist, b.dist));
+        int shown = Math.min(players.size(), 8);
+
+        int panelW = 148;
+        int rx = winW - panelW - 10;
+        int ry = 10;
+
+        // Radar header
+        ctx.fill(rx, ry, rx + panelW, ry + 15, 0xCC0D0F14);
+        ctx.fill(rx + panelW - 2, ry, rx + panelW, ry + 15, 0xFF6EE7B7);
+        ctx.drawText(client.textRenderer, "NEARBY PLAYERS", rx + 6, ry + 4, 0xFF9CA3AF, false);
+        String countStr = String.valueOf(players.size());
+        ctx.drawText(client.textRenderer, countStr, rx + panelW - client.textRenderer.getWidth(countStr) - 7, ry + 4, 0xFF6EE7B7, false);
+        ry += 16;
+
+        for (int i = 0; i < shown; i++) {
+            Detect.Rec r = players.get(i);
             String distStr = Math.round(r.dist) + "m";
-            String label = r.name + "  " + distStr + (r.facing ? " [!]" : "");
-            int rowW = client.textRenderer.getWidth(label) + 12;
-            ctx.fill(x, y, x + rowW, y + 13, 0xA00D0F14);
-            ctx.fill(x, y, x + 2, y + 13, r.facing ? 0xFFFF6B6B : 0xFF4B5563);
-            ctx.drawText(client.textRenderer, label, x + 6, y + 3, r.facing ? 0xFFFF8787 : 0xFFE5E7EB, false);
-            y += 14;
-            shown++;
+            int distW = client.textRenderer.getWidth(distStr);
+
+            ctx.fill(rx, ry, rx + panelW, ry + 13, 0xA80D0F14);
+            ctx.fill(rx + panelW - 2, ry, rx + panelW, ry + 13, r.facing ? 0xFFFF6B6B : 0xFF374151);
+
+            ctx.drawText(client.textRenderer, r.name, rx + 6, ry + 3, r.facing ? 0xFFFF8787 : 0xFFF3F4F6, false);
+            ctx.drawText(client.textRenderer, distStr, rx + panelW - distW - 7, ry + 3, r.facing ? 0xFFFF8787 : 0xFF9CA3AF, false);
+            ry += 14;
         }
     }
 }
