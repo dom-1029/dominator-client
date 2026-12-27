@@ -14,7 +14,9 @@ public final class DominatorHud implements HudElement {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.player == null || client.textRenderer == null || client.options.hudHidden) return;
 
-        ItemTags.render(ctx, tickCounter.getTickProgress(true));
+        float tickDelta = tickCounter.getTickProgress(true);
+        WorldEsp.renderHud(ctx, tickDelta);
+        ItemTags.render(ctx, tickDelta);
 
         int x = 8;
         int y = 8;
