@@ -7,6 +7,7 @@
   "authors": ["Dominator"],
   "license": "MIT",
   "environment": "client",
+  "accessWidener": "dominator.accesswidener",
   "entrypoints": { "client": ["gg.dominator.DominatorClient"] },
   "depends": {
     "fabricloader": ">=0.16.0",
