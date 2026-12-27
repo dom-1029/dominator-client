@@ -12,43 +12,57 @@ public final class DominatorHud implements HudElement {
     @Override
     public void render(DrawContext ctx, RenderTickCounter tickCounter) {
         MinecraftClient client = MinecraftClient.getInstance();
-        if (client.player == null || client.textRenderer == null) return;
+        if (client.player == null || client.textRenderer == null || client.options.hudHidden) return;
 
-        int x = 6;
-        int y = 6;
-        ctx.fill(x - 3, y - 3, x + 168, y + 12, 0x99101112);
-        ctx.drawText(client.textRenderer, "DOMINATOR", x, y, 0xFF8B9BFF, true);
-        y += 11;
+        int x = 8;
+        int y = 8;
 
-        StringBuilder mods = new StringBuilder();
-        if (DominatorConfig.pvpEnabled) mods.append("PvP ");
-        if (DominatorConfig.humanizerEnabled) mods.append("HUM ");
-        if (DominatorConfig.detectorEnabled) mods.append("DET ");
-        if (DominatorConfig.espEnabled) mods.append("ESP ");
-        if (DominatorConfig.baseFinderEnabled) mods.append("BASE ");
-        if (DominatorConfig.deepslateEnabled) mods.append("DS ");
-        ctx.fill(x - 3, y - 1, x + 168, y + 10, 0x88101112);
-        ctx.drawText(client.textRenderer, mods.length() == 0 ? "all off" : mods.toString().trim(), x, y, 0xFF6EE7A8, true);
-        y += 12;
+        // Clean title pill with accent bar
+        String title = "DOMINATOR";
+        String ver = "1.0";
+        int headerW = client.textRenderer.getWidth(title + " " + ver) + 14;
+        ctx.fill(x, y, x + headerW, y + 14, 0xB00D0F14);
+        ctx.fill(x, y, x + 2, y + 14, 0xFF7C8CFF);
+        ctx.drawText(client.textRenderer, title, x + 6, y + 3, 0xFFFFFFFF, true);
+        ctx.drawText(client.textRenderer, ver, x + 6 + client.textRenderer.getWidth(title + " "), y + 3, 0xFF7C8CFF, false);
+        y += 17;
 
-        if (!DominatorConfig.espEnabled) return;
+        // Compact active module chips
+        List<String> active = new ArrayList<>();
+        if (DominatorConfig.pvpEnabled) active.add("PvP");
+        if (DominatorConfig.detectorEnabled) active.add("Radar");
+        if (DominatorConfig.espEnabled) active.add("ESP");
+        if (DominatorConfig.baseFinderEnabled) active.add("Stash");
+        if (DominatorConfig.deepslateEnabled) active.add("Deep");
+
+        if (!active.isEmpty()) {
+            int cx = x;
+            for (String tag : active) {
+                int tw = client.textRenderer.getWidth(tag) + 8;
+                ctx.fill(cx, y, cx + tw, y + 12, 0x990D0F14);
+                ctx.drawText(client.textRenderer, tag, cx + 4, y + 2, 0xFF6EE7B7, false);
+                cx += tw + 3;
+            }
+            y += 16;
+        }
+
+        // Nearby players radar list
+        if (!DominatorConfig.detectorEnabled && !DominatorConfig.espEnabled) return;
 
         List<Detect.Rec> list = new ArrayList<>(Detect.tracked.values());
         list.sort((a, b) -> Double.compare(a.dist, b.dist));
         int shown = 0;
         for (Detect.Rec r : list) {
             if (r.dist > DominatorConfig.detectRadius) continue;
-            if (shown >= 10) break;
-            String line = r.name + " " + Math.round(r.dist) + "m" + (r.facing ? " <" : "");
-            ctx.fill(x - 3, y - 1, x + 168, y + 10, 0x77101112);
-            ctx.drawText(client.textRenderer, line, x, y, r.facing ? 0xFFFF7B72 : 0xFFF2F3F5, true);
-            y += 11;
+            if (shown >= 6) break;
+            String distStr = Math.round(r.dist) + "m";
+            String label = r.name + "  " + distStr + (r.facing ? " [!]" : "");
+            int rowW = client.textRenderer.getWidth(label) + 12;
+            ctx.fill(x, y, x + rowW, y + 13, 0xA00D0F14);
+            ctx.fill(x, y, x + 2, y + 13, r.facing ? 0xFFFF6B6B : 0xFF4B5563);
+            ctx.drawText(client.textRenderer, label, x + 6, y + 3, r.facing ? 0xFFFF8787 : 0xFFE5E7EB, false);
+            y += 14;
             shown++;
-        }
-        if (DominatorConfig.deepslateEnabled) {
-            String s = "ds " + Scan.shadowHits + " leak " + Scan.leakHits + " painted " + Scan.paintFloods;
-            ctx.fill(x - 3, y - 1, x + 168, y + 10, 0x77101112);
-            ctx.drawText(client.textRenderer, s, x, y, 0xFF8B8F9A, true);
         }
     }
 }
