@@ -14,6 +14,8 @@ import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 public final class ItemTags {
+    private static final int MAX_RENDERED_TAGS = 40;
+
     private static final class TagEntry {
         final String label;
         final double distSq;
@@ -27,6 +29,10 @@ public final class ItemTags {
         }
     }
 
+    private static final List<TagEntry> TAG_BUFFER = new ArrayList<>(64);
+    private static final Vector3f TEMP_VEC = new Vector3f();
+    private static final Quaternionf INV_ROT = new Quaternionf();
+
     private ItemTags() {}
 
     public static void render(DrawContext ctx, float tickDelta) {
@@ -37,7 +43,7 @@ public final class ItemTags {
 
         Camera camera = client.gameRenderer.getCamera();
         Vec3d camPos = client.player.getCameraPosVec(tickDelta);
-        Quaternionf invRot = new Quaternionf(camera.getRotation()).conjugate();
+        INV_ROT.set(camera.getRotation()).conjugate();
 
         double maxDist = DominatorConfig.itemTagRange;
         double maxDistSq = maxDist * maxDist;
@@ -48,7 +54,7 @@ public final class ItemTags {
         double tanHalfFov = Math.tan(Math.toRadians(fov * 0.5));
         double aspect = (double) winW / Math.max(1.0, (double) winH);
 
-        List<TagEntry> tags = new ArrayList<>();
+        TAG_BUFFER.clear();
 
         for (Entity e : client.world.getEntities()) {
             if (!(e instanceof ItemEntity itemEntity)) continue;
@@ -56,38 +62,37 @@ public final class ItemTags {
             if (stack.isEmpty()) continue;
 
             Vec3d itemPos = itemEntity.getLerpedPos(tickDelta);
-            double ix = itemPos.x;
-            double iy = itemPos.y + itemEntity.getHeight() + 0.35;
-            double iz = itemPos.z;
-
-            double dx = ix - camPos.x;
-            double dy = iy - camPos.y;
-            double dz = iz - camPos.z;
+            double dx = itemPos.x - camPos.x;
+            double dy = (itemPos.y + itemEntity.getHeight() + 0.35) - camPos.y;
+            double dz = itemPos.z - camPos.z;
             double distSq = dx * dx + dy * dy + dz * dz;
             if (distSq > maxDistSq) continue;
 
-            Vector3f local = new Vector3f((float) dx, (float) dy, (float) dz);
-            invRot.transform(local);
+            TEMP_VEC.set((float) dx, (float) dy, (float) dz);
+            INV_ROT.transform(TEMP_VEC);
 
-            // In Minecraft camera space, forward is -Z
-            if (local.z >= -0.05f) continue;
-            double depth = -local.z;
+            if (TEMP_VEC.z >= -0.05f) continue;
+            double depth = -TEMP_VEC.z;
 
-            double ndcX = local.x / (depth * tanHalfFov * aspect);
-            double ndcY = local.y / (depth * tanHalfFov);
-            if (ndcX < -1.2 || ndcX > 1.2 || ndcY < -1.2 || ndcY > 1.2) continue;
+            double ndcX = TEMP_VEC.x / (depth * tanHalfFov * aspect);
+            double ndcY = TEMP_VEC.y / (depth * tanHalfFov);
+            if (ndcX < -1.1 || ndcX > 1.1 || ndcY < -1.1 || ndcY > 1.1) continue;
 
             int sx = (int) ((ndcX + 1.0) * 0.5 * winW);
             int sy = (int) ((1.0 - ndcY) * 0.5 * winH);
 
-            String name = stack.getName().getString();
-            String label = stack.getCount() > 1 ? stack.getCount() + "x " + name : name;
-            tags.add(new TagEntry(label, distSq, sx, sy));
+            String label = stack.getCount() + "x " + stack.getName().getString();
+            TAG_BUFFER.add(new TagEntry(label, distSq, sx, sy));
         }
 
-        tags.sort((a, b) -> Double.compare(b.distSq, a.distSq));
+        if (TAG_BUFFER.isEmpty()) return;
 
-        for (TagEntry t : tags) {
+        // Sort closest first, trim to MAX_RENDERED_TAGS, then draw back-to-front
+        TAG_BUFFER.sort((a, b) -> Double.compare(a.distSq, b.distSq));
+        int count = Math.min(TAG_BUFFER.size(), MAX_RENDERED_TAGS);
+
+        for (int i = count - 1; i >= 0; i--) {
+            TagEntry t = TAG_BUFFER.get(i);
             int tw = client.textRenderer.getWidth(t.label);
             int x1 = t.sx - tw / 2 - 3;
             int y1 = t.sy - 6;
