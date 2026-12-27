@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "dominator",
+  "version": "1.0.0",
+  "name": "Dominator Client",
+  "description": "PvP with humanizer, player detector, ESP, base finder and deepslate bypass. Press Right Shift for the GUI.",
+  "authors": ["Dominator"],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": { "client": ["gg.dominator.DominatorClient"] },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "fabric-api": "*",
+    "minecraft": "~1.21.11",
+    "java": ">=21"
+  }
+}
