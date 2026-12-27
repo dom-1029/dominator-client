@@ -1,9 +1,7 @@
 package gg.dominator;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
@@ -11,36 +9,33 @@ import net.minecraft.client.render.Camera;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.item.ItemStack;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 public final class ItemTags {
-    private static final int MAX_RENDERED_CLUSTERS = 30;
-    private static final double CLUSTER_RADIUS_SQ = 1.6 * 1.6; // Merge items within 1.6 blocks into one clean list
+    private static final int MAX_RENDERED_TAGS = 45;
 
-    private static final class ItemCluster {
-        double sumX, sumY, sumZ;
-        int entityCount;
-        double distSq;
-        int sx, sy;
-        final Map<String, Integer> counts = new LinkedHashMap<>();
+    private static final class TagEntry {
+        final String label;
+        final double dist;
+        float sx, sy;
+        float scale;
+        float halfW, halfH;
 
-        void add(double x, double y, double z, String name, int count) {
-            sumX += x;
-            sumY += y;
-            sumZ += z;
-            entityCount++;
-            counts.merge(name, count, Integer::sum);
+        TagEntry(String label, double dist, float sx, float sy, float scale, int textW) {
+            this.label = label;
+            this.dist = dist;
+            this.sx = sx;
+            this.sy = sy;
+            this.scale = scale;
+            this.halfW = (textW * 0.5f + 3.0f) * scale;
+            this.halfH = 6.0f * scale;
         }
-
-        double avgX() { return sumX / entityCount; }
-        double avgY() { return sumY / entityCount; }
-        double avgZ() { return sumZ / entityCount; }
     }
 
-    private static final List<ItemCluster> CLUSTERS = new ArrayList<>(32);
-    private static final List<String> LINE_BUFFER = new ArrayList<>(16);
+    private static final List<TagEntry> TAG_BUFFER = new ArrayList<>(64);
     private static final Vector3f TEMP_VEC = new Vector3f();
     private static final Quaternionf INV_ROT = new Quaternionf();
 
@@ -65,55 +60,23 @@ public final class ItemTags {
         double tanHalfFov = Math.tan(Math.toRadians(fov * 0.5));
         double aspect = (double) winW / Math.max(1.0, (double) winH);
 
-        CLUSTERS.clear();
+        // Zoom factor: when FOV narrows (e.g., OptiFine/Zoomify/Spyglass zoom), shrink tags slightly so they don't blow up
+        float zoomScale = (float) MathHelper.clamp(fov / 70.0, 0.55, 1.05);
 
-        // 1. Group nearby dropped items into clusters so piles never overlap
+        TAG_BUFFER.clear();
+
         for (Entity e : client.world.getEntities()) {
             if (!(e instanceof ItemEntity itemEntity)) continue;
             ItemStack stack = itemEntity.getStack();
             if (stack.isEmpty()) continue;
 
+            // Use lerped entity base position (no vertical item-bobbing jitter)
             Vec3d itemPos = itemEntity.getLerpedPos(tickDelta);
-            double ix = itemPos.x;
-            double iy = itemPos.y + itemEntity.getHeight() + 0.35;
-            double iz = itemPos.z;
-
-            double dx = ix - camPos.x;
-            double dy = iy - camPos.y;
-            double dz = iz - camPos.z;
+            double dx = itemPos.x - camPos.x;
+            double dy = (itemPos.y + 0.42) - camPos.y;
+            double dz = itemPos.z - camPos.z;
             double distSq = dx * dx + dy * dy + dz * dz;
             if (distSq > maxDistSq) continue;
-
-            String itemName = stack.getName().getString();
-            int stackCount = stack.getCount();
-
-            ItemCluster matched = null;
-            for (ItemCluster c : CLUSTERS) {
-                double cdx = c.avgX() - ix;
-                double cdy = c.avgY() - iy;
-                double cdz = c.avgZ() - iz;
-                if (cdx * cdx + cdy * cdy + cdz * cdz <= CLUSTER_RADIUS_SQ) {
-                    matched = c;
-                    break;
-                }
-            }
-
-            if (matched == null) {
-                matched = new ItemCluster();
-                CLUSTERS.add(matched);
-            }
-            matched.add(ix, iy, iz, itemName, stackCount);
-        }
-
-        if (CLUSTERS.isEmpty()) return;
-
-        // 2. Project each cluster center to 2D screen coordinates
-        List<ItemCluster> visible = new ArrayList<>(CLUSTERS.size());
-        for (ItemCluster c : CLUSTERS) {
-            double dx = c.avgX() - camPos.x;
-            double dy = c.avgY() - camPos.y;
-            double dz = c.avgZ() - camPos.z;
-            c.distSq = dx * dx + dy * dy + dz * dz;
 
             TEMP_VEC.set((float) dx, (float) dy, (float) dz);
             INV_ROT.transform(TEMP_VEC);
@@ -125,48 +88,70 @@ public final class ItemTags {
             double ndcY = TEMP_VEC.y / (depth * tanHalfFov);
             if (ndcX < -1.15 || ndcX > 1.15 || ndcY < -1.15 || ndcY > 1.15) continue;
 
-            c.sx = (int) ((ndcX + 1.0) * 0.5 * winW);
-            c.sy = (int) ((1.0 - ndcY) * 0.5 * winH);
-            visible.add(c);
+            float sx = (float) ((ndcX + 1.0) * 0.5 * winW);
+            float sy = (float) ((1.0 - ndcY) * 0.5 * winH);
+            double dist = Math.sqrt(distSq);
+
+            // Shrink smoothly when walking up close (0.55x at 1 block -> 0.95x at 12+ blocks)
+            float distScale = (float) MathHelper.clamp(0.50 + (dist / 24.0), 0.55, 0.95);
+            float finalScale = MathHelper.clamp(distScale * zoomScale, 0.45f, 1.0f);
+
+            String label = stack.getCount() + "x " + stack.getName().getString();
+            int textW = client.textRenderer.getWidth(label);
+            TAG_BUFFER.add(new TagEntry(label, dist, sx, sy, finalScale, textW));
         }
 
-        if (visible.isEmpty()) return;
+        if (TAG_BUFFER.isEmpty()) return;
 
-        // 3. Sort closest first, cap max clusters, then render back-to-front
-        visible.sort((a, b) -> Double.compare(a.distSq, b.distSq));
-        int renderCount = Math.min(visible.size(), MAX_RENDERED_CLUSTERS);
+        // Sort closest first and cap to MAX_RENDERED_TAGS
+        TAG_BUFFER.sort((a, b) -> Double.compare(a.dist, b.dist));
+        int count = Math.min(TAG_BUFFER.size(), MAX_RENDERED_TAGS);
+        if (TAG_BUFFER.size() > count) {
+            TAG_BUFFER.subList(count, TAG_BUFFER.size()).clear();
+        }
 
-        for (int i = renderCount - 1; i >= 0; i--) {
-            ItemCluster c = visible.get(i);
-            LINE_BUFFER.clear();
+        // Smooth 2D overlap solver: gently separates overlapping tags vertically without grouping into a box
+        for (int pass = 0; pass < 3; pass++) {
+            for (int i = 0; i < count; i++) {
+                TagEntry a = TAG_BUFFER.get(i);
+                for (int j = i + 1; j < count; j++) {
+                    TagEntry b = TAG_BUFFER.get(j);
+                    float overlapX = (a.halfW + b.halfW + 2.0f) - Math.abs(a.sx - b.sx);
+                    if (overlapX <= 0) continue;
 
-            int maxLineW = 0;
-            for (Map.Entry<String, Integer> entry : c.counts.entrySet()) {
-                String line = entry.getValue() + "x " + entry.getKey();
-                LINE_BUFFER.add(line);
-                int w = client.textRenderer.getWidth(line);
-                if (w > maxLineW) maxLineW = w;
+                    float overlapY = (a.halfH + b.halfH + 1.5f) - Math.abs(a.sy - b.sy);
+                    if (overlapY <= 0) continue;
+
+                    // Push the farther/higher tag upward cleanly so piles fan out smoothly
+                    float push = overlapY * 0.55f;
+                    if (a.sy >= b.sy) {
+                        b.sy -= push;
+                        a.sy += push * 0.35f;
+                    } else {
+                        a.sy -= push;
+                        b.sy += push * 0.35f;
+                    }
+                }
             }
+        }
 
-            int lineHeight = 10;
-            int totalH = LINE_BUFFER.size() * lineHeight + 4;
-            int halfW = maxLineW / 2 + 4;
+        // Render back-to-front using sub-pixel matrix translation & scaling (zero integer pixel jitter)
+        var matrices = ctx.getMatrices();
+        for (int i = count - 1; i >= 0; i--) {
+            TagEntry t = TAG_BUFFER.get(i);
+            int tw = client.textRenderer.getWidth(t.label);
+            int halfBoxW = tw / 2 + 3;
 
-            // Anchor the bottom of the stacked list right above the item pile
-            int x1 = c.sx - halfW;
-            int x2 = c.sx + halfW;
-            int y2 = c.sy + 4;
-            int y1 = y2 - totalH;
+            matrices.pushMatrix();
+            matrices.translate(t.sx, t.sy);
+            matrices.scale(t.scale, t.scale);
 
-            ctx.fill(x1, y1, x2, y2, 0xC20D0F14);
-            ctx.fill(x1, y2 - 1, x2, y2, 0xFF7C8CFF);
+            // Semi-transparent dark glass pill (~48% alpha) with subtle accent underline
+            ctx.fill(-halfBoxW, -6, halfBoxW, 5, 0x7A0D0F14);
+            ctx.fill(-halfBoxW, 4, halfBoxW, 5, 0x997C8CFF);
+            ctx.drawText(client.textRenderer, t.label, -tw / 2, -4, 0xF2F3F4F6, true);
 
-            int textY = y1 + 3;
-            for (String line : LINE_BUFFER) {
-                int lw = client.textRenderer.getWidth(line);
-                ctx.drawText(client.textRenderer, line, c.sx - lw / 2, textY, 0xFFF3F4F6, true);
-                textY += lineHeight;
-            }
+            matrices.popMatrix();
         }
     }
 }
