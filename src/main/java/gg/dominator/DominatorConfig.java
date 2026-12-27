@@ -12,7 +12,7 @@ import net.fabricmc.loader.api.FabricLoader;
 
 public final class DominatorConfig {
     // module switches
-    public static boolean pvpEnabled = true;
+    public static boolean pvpEnabled = false;
     public static boolean humanizerEnabled = true;
     public static boolean detectorEnabled = true;
     public static boolean espEnabled = true;
@@ -39,11 +39,11 @@ public final class DominatorConfig {
     public static double detectRadius = 160;
     public static boolean detectAnnounce = true;
 
-    // base finder
-    public static int baseMinScore = 5;
+    // base finder (raised to 15 to ignore random single chests/blocks)
+    public static int baseMinScore = 15;
 
     // deepslate
-    public static int dsMinScore = 8;
+    public static int dsMinScore = 15;
     public static int dsHideBelowY = 0;
     public static int dsMaxY = 16;
     public static boolean dsShadow = true;
@@ -55,9 +55,9 @@ public final class DominatorConfig {
         { "pvpEnabled", "PvP", "1" },
         { "humanizerEnabled", "Humanizer", "0" },
         { "detectorEnabled", "Player Detector", "0" },
-        { "espEnabled", "ESP", "0" },
-        { "baseFinderEnabled", "Base Finder", "0" },
-        { "deepslateEnabled", "Deepslate Bypass", "0" }
+        { "espEnabled", "Player Glow ESP", "0" },
+        { "baseFinderEnabled", "Stash Finder", "0" },
+        { "deepslateEnabled", "Deepslate Scanner", "0" }
     };
 
     private DominatorConfig() {}
