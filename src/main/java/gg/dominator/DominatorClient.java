@@ -35,11 +35,14 @@ public class DominatorClient implements ClientModInitializer {
             Pvp.onTick(client);
             Detect.onTick(client);
             Scan.onTick(client);
+            WorldEsp.onTick(client);
         });
 
         ClientChunkEvents.CHUNK_LOAD.register((world, chunk) -> Scan.onChunkLoad(world, chunk));
+        ClientChunkEvents.CHUNK_UNLOAD.register((world, chunk) -> WorldEsp.onChunkUnload(chunk.getPos()));
 
         HudElementRegistry.addLast(Identifier.of(MOD_ID, "hud"), new DominatorHud());
+        WorldEsp.init();
 
         log("Dominator Client ready - press Right Shift in game for the GUI");
     }
