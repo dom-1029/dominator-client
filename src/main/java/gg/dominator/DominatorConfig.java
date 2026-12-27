@@ -4,7 +4,14 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -17,6 +24,8 @@ public final class DominatorConfig {
     public static boolean detectorEnabled = true;
     public static boolean espEnabled = true;
     public static boolean itemTagsEnabled = true;
+    public static boolean storageEspEnabled = true;
+    public static boolean blockEspEnabled = false;
     public static boolean baseFinderEnabled = true;
     public static boolean deepslateEnabled = true;
 
@@ -42,6 +51,42 @@ public final class DominatorConfig {
     public static double itemTagRange = 64;
     public static double itemTagScale = 0.85;
 
+    // storage esp & block esp
+    public static double storageEspRange = 128;
+    public static boolean storageTracers = true;
+    public static double blockEspRange = 64;
+    public static boolean blockTracers = true;
+
+    // Preset list of blocks shown in the BLOCKS tab + currently activated ones
+    public static final List<String> PRESET_ESP_BLOCKS = new ArrayList<>(Arrays.asList(
+        "spawner",
+        "beacon",
+        "ancient_debris",
+        "diamond_ore",
+        "deepslate_diamond_ore",
+        "emerald_ore",
+        "deepslate_emerald_ore",
+        "respawn_anchor",
+        "enchanting_table",
+        "brewing_stand",
+        "anvil",
+        "lodestone",
+        "vault",
+        "trial_spawner",
+        "end_portal_frame",
+        "dragon_egg",
+        "player_head",
+        "budding_amethyst"
+    ));
+
+    public static final Set<String> enabledEspBlocks = new LinkedHashSet<>(Arrays.asList(
+        "spawner",
+        "beacon",
+        "ancient_debris",
+        "diamond_ore",
+        "deepslate_diamond_ore"
+    ));
+
     // base finder
     public static int baseMinScore = 15;
 
@@ -60,6 +105,8 @@ public final class DominatorConfig {
         { "detectorEnabled", "Player Detector", "0" },
         { "espEnabled", "Player Glow ESP", "0" },
         { "itemTagsEnabled", "Item Nametags", "0" },
+        { "storageEspEnabled", "Storage ESP", "0" },
+        { "blockEspEnabled", "Block ESP", "0" },
         { "baseFinderEnabled", "Stash Finder", "0" },
         { "deepslateEnabled", "Deepslate Scanner", "0" }
     };
@@ -89,6 +136,32 @@ public final class DominatorConfig {
         } catch (Throwable ignored) {}
     }
 
+    public static void toggleEspBlock(String rawId) {
+        String clean = rawId.trim().toLowerCase().replace("minecraft:", "");
+        if (clean.isEmpty()) return;
+        if (!PRESET_ESP_BLOCKS.contains(clean)) {
+            PRESET_ESP_BLOCKS.add(0, clean);
+        }
+        if (enabledEspBlocks.contains(clean)) {
+            enabledEspBlocks.remove(clean);
+        } else {
+            enabledEspBlocks.add(clean);
+        }
+        WorldEsp.markAllDirty();
+        save();
+    }
+
+    public static void addCustomEspBlock(String rawId) {
+        String clean = rawId.trim().toLowerCase().replace("minecraft:", "");
+        if (clean.isEmpty()) return;
+        if (!PRESET_ESP_BLOCKS.contains(clean)) {
+            PRESET_ESP_BLOCKS.add(0, clean);
+        }
+        enabledEspBlocks.add(clean);
+        WorldEsp.markAllDirty();
+        save();
+    }
+
     public static void save() {
         try {
             JsonObject o = new JsonObject();
@@ -99,6 +172,14 @@ public final class DominatorConfig {
                 else if (t == int.class) o.addProperty(f.getName(), f.getInt(null));
                 else if (t == double.class) o.addProperty(f.getName(), f.getDouble(null));
             }
+            JsonArray presets = new JsonArray();
+            for (String s : PRESET_ESP_BLOCKS) presets.add(s);
+            o.add("presetEspBlocks", presets);
+
+            JsonArray enabled = new JsonArray();
+            for (String s : enabledEspBlocks) enabled.add(s);
+            o.add("enabledEspBlocks", enabled);
+
             Files.writeString(path(), o.toString());
         } catch (Throwable ignored) {}
     }
@@ -115,6 +196,18 @@ public final class DominatorConfig {
                 if (t == boolean.class) f.setBoolean(null, o.get(f.getName()).getAsBoolean());
                 else if (t == int.class) f.setInt(null, o.get(f.getName()).getAsInt());
                 else if (t == double.class) f.setDouble(null, o.get(f.getName()).getAsDouble());
+            }
+            if (o.has("presetEspBlocks")) {
+                PRESET_ESP_BLOCKS.clear();
+                for (JsonElement el : o.getAsJsonArray("presetEspBlocks")) {
+                    PRESET_ESP_BLOCKS.add(el.getAsString());
+                }
+            }
+            if (o.has("enabledEspBlocks")) {
+                enabledEspBlocks.clear();
+                for (JsonElement el : o.getAsJsonArray("enabledEspBlocks")) {
+                    enabledEspBlocks.add(el.getAsString());
+                }
             }
         } catch (Throwable ignored) {}
     }
