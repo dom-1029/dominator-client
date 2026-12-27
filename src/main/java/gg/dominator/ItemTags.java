@@ -1,6 +1,7 @@
 package gg.dominator;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 import net.minecraft.client.MinecraftClient;
@@ -18,6 +19,7 @@ public final class ItemTags {
     private static final int MAX_RENDERED_TAGS = 45;
 
     private static final class TagEntry {
+        final int entityId;
         final String label;
         final double dist;
         final float sx;
@@ -25,7 +27,8 @@ public final class ItemTags {
         final int textW;
         final float halfW, halfH;
 
-        TagEntry(String label, double dist, float sx, float sy, float scale, int textW) {
+        TagEntry(int entityId, String label, double dist, float sx, float sy, float scale, int textW) {
+            this.entityId = entityId;
             this.label = label;
             this.dist = dist;
             this.sx = sx;
@@ -50,7 +53,8 @@ public final class ItemTags {
         if (client.options.hudHidden) return;
 
         Camera camera = client.gameRenderer.getCamera();
-        Vec3d camPos = client.player.getCameraPosVec(tickDelta);
+        // Use the exact live Camera position (includes view bobbing & camera smoothing)
+        Vec3d camPos = camera.getCameraPos();
         INV_ROT.set(camera.getRotation()).conjugate();
 
         double maxDist = DominatorConfig.itemTagRange;
@@ -59,7 +63,9 @@ public final class ItemTags {
 
         int winW = client.getWindow().getScaledWidth();
         int winH = client.getWindow().getScaledHeight();
-        double fov = client.options.getFov().getValue();
+
+        // Use live rendered FOV so Zoomify, sprint FOV, and speed potions match 1:1
+        float fov = client.gameRenderer.getFov(camera, tickDelta, true);
         double tanHalfFov = Math.tan(Math.toRadians(fov * 0.5));
         double aspect = (double) winW / Math.max(1.0, (double) winH);
 
@@ -93,19 +99,19 @@ public final class ItemTags {
 
             String label = stack.getCount() + "x " + stack.getName().getString();
             int textW = client.textRenderer.getWidth(label);
-            TAG_BUFFER.add(new TagEntry(label, dist, sx, sy, scale, textW));
+            TAG_BUFFER.add(new TagEntry(itemEntity.getId(), label, dist, sx, sy, scale, textW));
         }
 
         if (TAG_BUFFER.isEmpty()) return;
 
-        // Sort closest first and cap to MAX_RENDERED_TAGS
-        TAG_BUFFER.sort((a, b) -> Double.compare(a.dist, b.dist));
+        // Sort closest first, tie-break by entityId so stacked tags never swap order
+        TAG_BUFFER.sort(Comparator.comparingDouble((TagEntry t) -> t.dist).thenComparingInt(t -> t.entityId));
         int count = Math.min(TAG_BUFFER.size(), MAX_RENDERED_TAGS);
         if (TAG_BUFFER.size() > count) {
             TAG_BUFFER.subList(count, TAG_BUFFER.size()).clear();
         }
 
-        // Greedy zero-overlap placement: stack any colliding tags cleanly upward so none ever cover each other
+        // Greedy zero-overlap placement: stack colliding tags cleanly upward
         PLACED.clear();
         for (int i = 0; i < count; i++) {
             TagEntry cur = TAG_BUFFER.get(i);
@@ -120,7 +126,6 @@ public final class ItemTags {
 
                     float minDistY = cur.halfH + other.halfH + 2.0f;
                     if (Math.abs(cur.sy - other.sy) < minDistY) {
-                        // Place cleanly above the colliding tag
                         cur.sy = other.sy - minDistY;
                         moved = true;
                     }
@@ -129,7 +134,7 @@ public final class ItemTags {
             PLACED.add(cur);
         }
 
-        // Render back-to-front using sub-pixel matrix translation & user-configured scale
+        // Render back-to-front with Meteor-style dark translucent pill
         var matrices = ctx.getMatrices();
         for (int i = PLACED.size() - 1; i >= 0; i--) {
             TagEntry t = PLACED.get(i);
@@ -139,8 +144,8 @@ public final class ItemTags {
             matrices.translate(t.sx, t.sy);
             matrices.scale(scale, scale);
 
-            ctx.fill(-halfBoxW, -6, halfBoxW, 5, 0x7A0D0F14);
-            ctx.fill(-halfBoxW, 4, halfBoxW, 5, 0x997C8CFF);
+            ctx.fill(-halfBoxW, -6, halfBoxW, 5, 0x800D0F14);
+            ctx.fill(-halfBoxW, 4, halfBoxW, 5, 0xAA7C8CFF);
             ctx.drawText(client.textRenderer, t.label, -t.textW / 2, -4, 0xF2F3F4F6, true);
 
             matrices.popMatrix();
