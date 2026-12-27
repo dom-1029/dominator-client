@@ -17,24 +17,24 @@ public final class DominatorScreen extends Screen {
     private static final String[] K_MOD = {
         "pvpEnabled", "pvpEnabled", "pvpEnabled", "pvpEnabled",
         "humanizerEnabled", "humanizerEnabled", "humanizerEnabled", "humanizerEnabled",
-        "detectorEnabled", "itemTagsEnabled", "baseFinderEnabled",
+        "detectorEnabled", "itemTagsEnabled", "itemTagsEnabled", "baseFinderEnabled",
         "deepslateEnabled", "deepslateEnabled", "deepslateEnabled"
     };
     private static final String[] K_FIELD = {
         "pvpRange", "pvpSmoothDeg", "pvpOnTargetRad", "pvpSprintReset",
         "reactionMsMax", "jitterRad", "pauseChance", "swingJitter",
-        "detectRadius", "itemTagRange", "baseMinScore",
+        "detectRadius", "itemTagRange", "itemTagScale", "baseMinScore",
         "dsMinScore", "dsHideBelowY", "dsEntityLeaks"
     };
     private static final String[] K_LABEL = {
         "Attack range", "Turn speed", "Aim tolerance", "Sprint reset",
         "Reaction delay max", "Aim wobble", "Pause chance", "Swing jitter",
-        "Detect radius", "Item tag range", "Min stash score",
+        "Detect radius", "Item tag range", "Tag scale", "Min stash score",
         "Min score", "Hide line Y", "Underground entities"
     };
-    private static final double[] K_MIN = { 2.5, 6, 0.02, 0, 100, 0, 0.0, 0, 32, 16, 5, 5, -64, 0 };
-    private static final double[] K_MAX = { 4.0, 90, 0.30, 1, 600, 0.08, 0.50, 0.30, 512, 128, 60, 60, 32, 1 };
-    private static final boolean[] K_BOOL = { false, false, false, true, false, false, false, false, false, false, false, false, false, true };
+    private static final double[] K_MIN = { 2.5, 6, 0.02, 0, 100, 0, 0.0, 0, 32, 16, 0.40, 5, 5, -64, 0 };
+    private static final double[] K_MAX = { 4.0, 90, 0.30, 1, 600, 0.08, 0.50, 0.30, 512, 128, 2.00, 60, 60, 32, 1 };
+    private static final boolean[] K_BOOL = { false, false, false, true, false, false, false, false, false, false, false, false, false, false, true };
 
     private final Map<String, int[]> rects = new HashMap<>();
     private int tab = 0;
@@ -240,7 +240,7 @@ public final class DominatorScreen extends Screen {
         double f = (mouseX - sx1) / Math.max(1.0, sx2 - sx1);
         f = Math.max(0.0, Math.min(1.0, f));
         double span = K_MAX[idx] - K_MIN[idx];
-        double step = span > 100 ? 1.0 : (span > 10 ? 0.5 : 0.01);
+        double step = span > 100 ? 1.0 : (span > 10 ? 0.5 : 0.05);
         double v = K_MIN[idx] + f * span;
         v = Math.round(v / step) * step;
         DominatorConfig.set(field, v);
