@@ -42,7 +42,6 @@ public class DominatorClient implements ClientModInitializer {
         ClientChunkEvents.CHUNK_UNLOAD.register((world, chunk) -> WorldEsp.onChunkUnload(chunk.getPos()));
 
         HudElementRegistry.addLast(Identifier.of(MOD_ID, "hud"), new DominatorHud());
-        WorldEsp.init();
 
         log("Dominator Client ready - press Right Shift in game for the GUI");
     }
