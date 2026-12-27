@@ -20,22 +20,24 @@ public final class ItemTags {
     private static final class TagEntry {
         final String label;
         final double dist;
-        float sx, sy;
-        float scale;
-        float halfW, halfH;
+        final float sx;
+        float sy;
+        final int textW;
+        final float halfW, halfH;
 
         TagEntry(String label, double dist, float sx, float sy, float scale, int textW) {
             this.label = label;
             this.dist = dist;
             this.sx = sx;
             this.sy = sy;
-            this.scale = scale;
+            this.textW = textW;
             this.halfW = (textW * 0.5f + 3.0f) * scale;
             this.halfH = 6.0f * scale;
         }
     }
 
     private static final List<TagEntry> TAG_BUFFER = new ArrayList<>(64);
+    private static final List<TagEntry> PLACED = new ArrayList<>(64);
     private static final Vector3f TEMP_VEC = new Vector3f();
     private static final Quaternionf INV_ROT = new Quaternionf();
 
@@ -53,15 +55,13 @@ public final class ItemTags {
 
         double maxDist = DominatorConfig.itemTagRange;
         double maxDistSq = maxDist * maxDist;
+        float scale = (float) MathHelper.clamp(DominatorConfig.itemTagScale, 0.35, 2.5);
 
         int winW = client.getWindow().getScaledWidth();
         int winH = client.getWindow().getScaledHeight();
         double fov = client.options.getFov().getValue();
         double tanHalfFov = Math.tan(Math.toRadians(fov * 0.5));
         double aspect = (double) winW / Math.max(1.0, (double) winH);
-
-        // Zoom factor: when FOV narrows (e.g., OptiFine/Zoomify/Spyglass zoom), shrink tags slightly so they don't blow up
-        float zoomScale = (float) MathHelper.clamp(fov / 70.0, 0.55, 1.05);
 
         TAG_BUFFER.clear();
 
@@ -70,7 +70,6 @@ public final class ItemTags {
             ItemStack stack = itemEntity.getStack();
             if (stack.isEmpty()) continue;
 
-            // Use lerped entity base position (no vertical item-bobbing jitter)
             Vec3d itemPos = itemEntity.getLerpedPos(tickDelta);
             double dx = itemPos.x - camPos.x;
             double dy = (itemPos.y + 0.42) - camPos.y;
@@ -92,13 +91,9 @@ public final class ItemTags {
             float sy = (float) ((1.0 - ndcY) * 0.5 * winH);
             double dist = Math.sqrt(distSq);
 
-            // Shrink smoothly when walking up close (0.55x at 1 block -> 0.95x at 12+ blocks)
-            float distScale = (float) MathHelper.clamp(0.50 + (dist / 24.0), 0.55, 0.95);
-            float finalScale = MathHelper.clamp(distScale * zoomScale, 0.45f, 1.0f);
-
             String label = stack.getCount() + "x " + stack.getName().getString();
             int textW = client.textRenderer.getWidth(label);
-            TAG_BUFFER.add(new TagEntry(label, dist, sx, sy, finalScale, textW));
+            TAG_BUFFER.add(new TagEntry(label, dist, sx, sy, scale, textW));
         }
 
         if (TAG_BUFFER.isEmpty()) return;
@@ -110,46 +105,43 @@ public final class ItemTags {
             TAG_BUFFER.subList(count, TAG_BUFFER.size()).clear();
         }
 
-        // Smooth 2D overlap solver: gently separates overlapping tags vertically without grouping into a box
-        for (int pass = 0; pass < 3; pass++) {
-            for (int i = 0; i < count; i++) {
-                TagEntry a = TAG_BUFFER.get(i);
-                for (int j = i + 1; j < count; j++) {
-                    TagEntry b = TAG_BUFFER.get(j);
-                    float overlapX = (a.halfW + b.halfW + 2.0f) - Math.abs(a.sx - b.sx);
-                    if (overlapX <= 0) continue;
+        // Greedy zero-overlap placement: stack any colliding tags cleanly upward so none ever cover each other
+        PLACED.clear();
+        for (int i = 0; i < count; i++) {
+            TagEntry cur = TAG_BUFFER.get(i);
+            boolean moved;
+            int safety = 0;
+            do {
+                moved = false;
+                for (int j = 0; j < PLACED.size(); j++) {
+                    TagEntry other = PLACED.get(j);
+                    float minDistX = cur.halfW + other.halfW + 3.0f;
+                    if (Math.abs(cur.sx - other.sx) >= minDistX) continue;
 
-                    float overlapY = (a.halfH + b.halfH + 1.5f) - Math.abs(a.sy - b.sy);
-                    if (overlapY <= 0) continue;
-
-                    // Push the farther/higher tag upward cleanly so piles fan out smoothly
-                    float push = overlapY * 0.55f;
-                    if (a.sy >= b.sy) {
-                        b.sy -= push;
-                        a.sy += push * 0.35f;
-                    } else {
-                        a.sy -= push;
-                        b.sy += push * 0.35f;
+                    float minDistY = cur.halfH + other.halfH + 2.0f;
+                    if (Math.abs(cur.sy - other.sy) < minDistY) {
+                        // Place cleanly above the colliding tag
+                        cur.sy = other.sy - minDistY;
+                        moved = true;
                     }
                 }
-            }
+            } while (moved && ++safety < 50);
+            PLACED.add(cur);
         }
 
-        // Render back-to-front using sub-pixel matrix translation & scaling (zero integer pixel jitter)
+        // Render back-to-front using sub-pixel matrix translation & user-configured scale
         var matrices = ctx.getMatrices();
-        for (int i = count - 1; i >= 0; i--) {
-            TagEntry t = TAG_BUFFER.get(i);
-            int tw = client.textRenderer.getWidth(t.label);
-            int halfBoxW = tw / 2 + 3;
+        for (int i = PLACED.size() - 1; i >= 0; i--) {
+            TagEntry t = PLACED.get(i);
+            int halfBoxW = t.textW / 2 + 3;
 
             matrices.pushMatrix();
             matrices.translate(t.sx, t.sy);
-            matrices.scale(t.scale, t.scale);
+            matrices.scale(scale, scale);
 
-            // Semi-transparent dark glass pill (~48% alpha) with subtle accent underline
             ctx.fill(-halfBoxW, -6, halfBoxW, 5, 0x7A0D0F14);
             ctx.fill(-halfBoxW, 4, halfBoxW, 5, 0x997C8CFF);
-            ctx.drawText(client.textRenderer, t.label, -tw / 2, -4, 0xF2F3F4F6, true);
+            ctx.drawText(client.textRenderer, t.label, -t.textW / 2, -4, 0xF2F3F4F6, true);
 
             matrices.popMatrix();
         }
