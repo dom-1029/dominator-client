@@ -7,6 +7,7 @@ import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.render.RenderTickCounter;
+import net.minecraft.item.Items;
 
 public final class DominatorHud implements HudElement {
     private static final class ActiveEntry {
@@ -49,6 +50,10 @@ public final class DominatorHud implements HudElement {
         List<ActiveEntry> modules = new ArrayList<>();
         if (DominatorConfig.perfBoostEnabled) modules.add(new ActiveEntry("FPS Boost", 0xFF38BDF8));
         if (DominatorConfig.pvpEnabled) modules.add(new ActiveEntry("PvP Combat", 0xFFFF7B72));
+        if (DominatorConfig.autoTotemEnabled) {
+            int totems = countTotems(client);
+            modules.add(new ActiveEntry("Auto Totem [" + totems + "]", totems > 0 ? 0xFFFBBF24 : 0xFFFF6B6B));
+        }
         if (DominatorConfig.storageEspEnabled) modules.add(new ActiveEntry("Storage ESP", 0xFFF59E0B));
         if (DominatorConfig.blockEspEnabled) modules.add(new ActiveEntry("Block ESP", 0xFF38BDF8));
         if (DominatorConfig.playerTagsEnabled) modules.add(new ActiveEntry("Player Nametags", 0xFFF472B6));
@@ -100,5 +105,15 @@ public final class DominatorHud implements HudElement {
             ctx.drawText(client.textRenderer, distStr, rx + panelW - distW - 7, ry + 3, r.facing ? 0xFFFF8787 : 0xFF9CA3AF, false);
             ry += 14;
         }
+    }
+
+    private static int countTotems(MinecraftClient client) {
+        if (client.player == null) return 0;
+        int count = 0;
+        if (client.player.getOffHandStack().isOf(Items.TOTEM_OF_UNDYING)) count++;
+        for (int i = 0; i < 36; i++) {
+            if (client.player.getInventory().getStack(i).isOf(Items.TOTEM_OF_UNDYING)) count++;
+        }
+        return count;
     }
 }
