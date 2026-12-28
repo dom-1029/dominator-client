@@ -147,7 +147,6 @@ public final class WorldEsp {
         int pChunkX = client.player.getBlockX() >> 4;
         int pChunkZ = client.player.getBlockZ() >> 4;
 
-        // 1. Validate & refresh Storage ESP on tick (not per-frame)
         if (DominatorConfig.storageEspEnabled) {
             if (tickCounter % 15 == 0 || STORAGE_CACHE.isEmpty()) {
                 STORAGE_CACHE.clear();
@@ -186,7 +185,6 @@ public final class WorldEsp {
             STORAGE_CACHE.clear();
         }
 
-        // 2. Validate & scan Block ESP on tick (2 chunks/tick max)
         if (!DominatorConfig.blockEspEnabled) {
             if (!CHUNK_CACHE.isEmpty()) CHUNK_CACHE.clear();
             return;
@@ -368,7 +366,8 @@ public final class WorldEsp {
 
         double maxSq = DominatorConfig.detectRadius * DominatorConfig.detectRadius;
         for (PlayerEntity p : client.world.getPlayers()) {
-            if (p == client.player || !p.isAlive()) continue;
+            if (!p.isAlive() || p == client.getCameraEntity()) continue;
+            if (!Detect.isRealPlayer(client.player, p)) continue;
             if (p.squaredDistanceTo(camPos) > maxSq) continue;
 
             Detect.Rec rec = Detect.tracked.get(p.getId());
@@ -441,7 +440,6 @@ public final class WorldEsp {
             double offY = tb.pos.getY() - camPos.y;
             double offZ = tb.pos.getZ() - camPos.z;
 
-            // Fast behind-camera check: skip box fill/outline when tracers are off
             double dot = (offX + 0.5) * fwdX + (offY + 0.5) * fwdY + (offZ + 0.5) * fwdZ;
             boolean inView = dot > -1.2;
             if (!inView && !tracers) continue;
