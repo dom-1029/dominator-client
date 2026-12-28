@@ -25,7 +25,6 @@ public final class DominatorHud implements HudElement {
         if (client.player == null || client.textRenderer == null || client.options.hudHidden) return;
 
         float tickDelta = tickCounter.getTickProgress(true);
-        WorldEsp.renderHud(ctx, tickDelta);
         ItemTags.render(ctx, tickDelta);
 
         int winW = client.getWindow().getScaledWidth();
