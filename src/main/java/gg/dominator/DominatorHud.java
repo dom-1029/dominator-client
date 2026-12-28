@@ -142,7 +142,7 @@ public final class DominatorHud implements HudElement {
             modules.add(new ModuleEntry(tr, "Stash Finder", String.valueOf(DominatorConfig.baseMinScore), 0xFFFFD700));
         }
         if (DominatorConfig.deepslateEnabled) {
-            modules.add(new ModuleEntry(tr, "Deepslate Scan", "Y<" + DominatorConfig.dsMaxY, 0xFF94A3B8));
+            modules.add(new ModuleEntry(tr, "Player Bypass", "Y<" + DominatorConfig.dsMaxY, 0xFF94A3B8));
         }
         if (DominatorConfig.perfBoostEnabled) {
             modules.add(new ModuleEntry(tr, "FPS Boost", "", 0xFF60A5FA));
