@@ -11,12 +11,14 @@ import java.util.Map;
 
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.registry.Registries;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.chunk.ChunkSection;
 import net.minecraft.world.chunk.WorldChunk;
 
@@ -32,8 +34,8 @@ public final class Scan {
     public static final List<Find> deepFinds = new ArrayList<>();
     public static int chunksScanned, chunksPreMasked, shadowHits, leakHits, paintFloods;
 
-    private static final int CHUNKS_PER_TICK = 4;
-    private static final Deque<WorldChunk> scanQueue = new ArrayDeque<>();
+    // Store packed chunk coords instead of live WorldChunk refs so unloaded chunks are GC'd cleanly
+    private static final Deque<Long> scanQueue = new ArrayDeque<>(128);
 
     private static final String[][] STASH_RULES = {
         { "shulker_box", "8" }, { "ender_chest", "5" }, { "chest", "3" }, { "barrel", "3" },
@@ -55,14 +57,14 @@ public final class Scan {
 
     private static IdentityHashMap<Block, Integer> baseW, shadowW, leakW;
     private static IdentityHashMap<Block, String> names;
-    private static final Map<String, Integer> entityLeaks = new HashMap<>();
+    private static final Map<Long, Integer> entityLeaks = new HashMap<>();
 
     private static final class Pending {
-        final WorldChunk chunk;
-        final String dim;
-        final int cx, cz, due;
-        Pending(WorldChunk chunk, String dim, int cx, int cz, int due) {
-            this.chunk = chunk; this.dim = dim; this.cx = cx; this.cz = cz; this.due = due;
+        final long chunkKey;
+        final int due;
+        Pending(long chunkKey, int due) {
+            this.chunkKey = chunkKey;
+            this.due = due;
         }
     }
 
@@ -110,8 +112,8 @@ public final class Scan {
     public static void onChunkLoad(ClientWorld world, WorldChunk chunk) {
         if (world == null || chunk == null) return;
         if (!DominatorConfig.baseFinderEnabled && !DominatorConfig.deepslateEnabled) return;
-        if (scanQueue.size() < 256) {
-            scanQueue.addLast(chunk);
+        if (scanQueue.size() < 128) {
+            scanQueue.addLast(chunk.getPos().toLong());
         }
     }
 
@@ -123,6 +125,7 @@ public final class Scan {
 
         int cx = chunk.getPos().x;
         int cz = chunk.getPos().z;
+        long chunkKey = chunk.getPos().toLong();
         String dim = world.getRegistryKey().getValue().toString();
         int bottom = world.getBottomY();
         int hideY = DominatorConfig.dsHideBelowY;
@@ -131,9 +134,9 @@ public final class Scan {
         boolean bf = DominatorConfig.baseFinderEnabled;
         int yTop = bf ? (bottom + world.getHeight() - 1) : Math.max(maxY, hideY);
 
-        Map<String, Integer> baseParts = new HashMap<>();
-        Map<String, Integer> shadowParts = new HashMap<>();
-        Map<String, Integer> leakParts = new HashMap<>();
+        Map<String, Integer> baseParts = bf ? new HashMap<>() : null;
+        Map<String, Integer> shadowParts = ds ? new HashMap<>() : null;
+        Map<String, Integer> leakParts = (ds && DominatorConfig.dsLeaks) ? new HashMap<>() : null;
         int baseScore = 0, shadowScore = 0, leakScore = 0;
         int[] baseLead = new int[3], shadowLead = new int[3], leakLead = new int[3];
         int solidBelow = 0, deepslateBelow = 0;
@@ -157,13 +160,11 @@ public final class Scan {
                         BlockState st = sec.getBlockState(x, sy, z);
                         if (st.isAir()) continue;
                         Block b = st.getBlock();
-                        String name = names.get(b);
-                        if (name == null) continue;
                         if (bf) {
                             Integer w = baseW.get(b);
                             if (w != null && w > 0) {
                                 baseScore += w;
-                                addHit(baseParts, name);
+                                addHit(baseParts, names.get(b));
                                 if (baseLead[0] == 0 && baseLead[1] == 0 && baseLead[2] == 0) {
                                     baseLead[0] = (cx << 4) + x; baseLead[1] = y; baseLead[2] = (cz << 4) + z;
                                 }
@@ -172,13 +173,13 @@ public final class Scan {
                         if (ds) {
                             if (underHide) {
                                 solidBelow++;
-                                if (name.equals("deepslate")) deepslateBelow++;
+                                if (b == Blocks.DEEPSLATE) deepslateBelow++;
                             }
                             if (inShadow) {
                                 Integer w = shadowW.get(b);
                                 if (w != null && w > 0) {
                                     shadowScore += w;
-                                    addHit(shadowParts, name);
+                                    addHit(shadowParts, names.get(b));
                                     if (shadowLead[0] == 0 && shadowLead[1] == 0 && shadowLead[2] == 0) {
                                         shadowLead[0] = (cx << 4) + x; shadowLead[1] = y; shadowLead[2] = (cz << 4) + z;
                                     }
@@ -188,7 +189,7 @@ public final class Scan {
                                 Integer w = leakW.get(b);
                                 if (w != null && w > 0) {
                                     leakScore += w;
-                                    addHit(leakParts, name);
+                                    addHit(leakParts, names.get(b));
                                     if (leakLead[0] == 0 && leakLead[1] == 0 && leakLead[2] == 0) {
                                         leakLead[0] = (cx << 4) + x; leakLead[1] = y; leakLead[2] = (cz << 4) + z;
                                     }
@@ -216,7 +217,7 @@ public final class Scan {
                 }
                 if (be > 0) { leakScore += be * 3; addHit(leakParts, "block-entity", be); }
                 if (DominatorConfig.dsEntityLeaks) {
-                    Integer ent = entityLeaks.get(dim + "|" + cx + "|" + cz);
+                    Integer ent = entityLeaks.get(chunkKey);
                     if (ent != null && ent > 0) { leakScore += ent; addHit(leakParts, "entity", ent); }
                 }
             }
@@ -241,20 +242,21 @@ public final class Scan {
                 Find f = build(client, dim, cx, cz, leakScore, "leak", leakParts, leakLead, false);
                 deepFinds.add(f);
             }
-            if (deepFinds.size() > 100) while (deepFinds.size() > 100) deepFinds.remove(0);
-            if (!maskedNow) {
-                pending.add(new Pending(chunk, dim, cx, cz, tickCounter + 40));
-                if (pending.size() > 64) pending.remove(0);
+            while (deepFinds.size() > 100) deepFinds.remove(0);
+            if (!maskedNow && pending.size() < 32) {
+                pending.add(new Pending(chunkKey, tickCounter + 40));
             }
         }
     }
 
     private static void addHit(Map<String, Integer> parts, String name) {
+        if (parts == null || name == null) return;
         Integer c = parts.get(name);
         parts.put(name, c == null ? 1 : c + 1);
     }
 
     private static void addHit(Map<String, Integer> parts, String name, int count) {
+        if (parts == null || name == null) return;
         Integer c = parts.get(name);
         parts.put(name, (c == null ? 0 : c) + count);
     }
@@ -279,9 +281,11 @@ public final class Scan {
             f.dist = (int) Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz));
         }
         StringBuilder sb = new StringBuilder();
-        for (Map.Entry<String, Integer> e : parts.entrySet()) {
-            if (sb.length() > 0) sb.append(", ");
-            sb.append(e.getValue()).append("x ").append(e.getKey());
+        if (parts != null) {
+            for (Map.Entry<String, Integer> e : parts.entrySet()) {
+                if (sb.length() > 0) sb.append(", ");
+                sb.append(e.getValue()).append("x ").append(e.getKey());
+            }
         }
         f.parts = sb.toString();
         return f;
@@ -292,15 +296,20 @@ public final class Scan {
             tickCounter++;
             if (client.player == null || client.world == null) {
                 scanQueue.clear();
+                pending.clear();
+                entityLeaks.clear();
                 return;
             }
 
-            // Process up to 4 queued chunks per tick so Riptide/TP never freezes the game
+            int budget = PerfBoost.scanBudget();
             int processed = 0;
-            while (!scanQueue.isEmpty() && processed < CHUNKS_PER_TICK) {
-                WorldChunk next = scanQueue.pollFirst();
-                if (next != null && !next.isEmpty()) {
-                    scan(client.world, next);
+            while (!scanQueue.isEmpty() && processed < budget) {
+                Long key = scanQueue.pollFirst();
+                if (key == null) break;
+                WorldChunk chunk = client.world.getChunkManager().getWorldChunk(
+                        ChunkPos.getPackedX(key), ChunkPos.getPackedZ(key));
+                if (chunk != null && !chunk.isEmpty()) {
+                    scan(client.world, chunk);
                     processed++;
                 }
             }
@@ -310,6 +319,10 @@ public final class Scan {
                 refreshEntityLeaks(client);
             }
             if (pending.isEmpty()) return;
+            if (!DominatorConfig.deepslateEnabled) {
+                pending.clear();
+                return;
+            }
             Iterator<Pending> it = pending.iterator();
             while (it.hasNext()) {
                 Pending p = it.next();
@@ -321,29 +334,27 @@ public final class Scan {
     }
 
     private static void refreshEntityLeaks(MinecraftClient client) {
-        Map<String, Integer> next = new HashMap<>();
+        entityLeaks.clear();
         ClientWorld w = client.world;
-        String dim = w.getRegistryKey().getValue().toString();
         int hideY = DominatorConfig.dsHideBelowY;
         for (Entity e : w.getEntities()) {
             if (e == client.player || e.getY() > hideY) continue;
-            int cx = e.getBlockX() >> 4;
-            int cz = e.getBlockZ() >> 4;
-            String key = dim + "|" + cx + "|" + cz;
+            long key = ChunkPos.toLong(e.getBlockX() >> 4, e.getBlockZ() >> 4);
             int add = e instanceof PlayerEntity ? 4 : 2;
-            Integer cur = next.get(key);
-            next.put(key, (cur == null ? 0 : cur) + add);
+            Integer cur = entityLeaks.get(key);
+            entityLeaks.put(key, (cur == null ? 0 : cur) + add);
         }
-        entityLeaks.clear();
-        entityLeaks.putAll(next);
     }
 
     private static void evaluateLatePaint(MinecraftClient client, Pending p) {
-        if (client.world == null || p.chunk == null || p.chunk.isEmpty()) return;
+        if (client.world == null) return;
+        WorldChunk chunk = client.world.getChunkManager().getWorldChunk(
+                ChunkPos.getPackedX(p.chunkKey), ChunkPos.getPackedZ(p.chunkKey));
+        if (chunk == null || chunk.isEmpty()) return;
         int hideY = DominatorConfig.dsHideBelowY;
         int bottom = client.world.getBottomY();
         int solid = 0, ds = 0;
-        ChunkSection[] sections = p.chunk.getSectionArray();
+        ChunkSection[] sections = chunk.getSectionArray();
         for (int sIdx = 0; sIdx < sections.length; sIdx++) {
             ChunkSection sec = sections[sIdx];
             if (sec == null || sec.isEmpty()) continue;
@@ -356,7 +367,7 @@ public final class Scan {
                         BlockState st = sec.getBlockState(x, sy, z);
                         if (st.isAir()) continue;
                         solid++;
-                        if (st.getBlock() == net.minecraft.block.Blocks.DEEPSLATE) ds++;
+                        if (st.getBlock() == Blocks.DEEPSLATE) ds++;
                     }
                 }
             }
