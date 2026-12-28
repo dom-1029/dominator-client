@@ -5,6 +5,7 @@ import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.entity.player.PlayerInventory;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
+import net.minecraft.network.packet.c2s.play.CloseHandledScreenC2SPacket;
 import net.minecraft.screen.PlayerScreenHandler;
 import net.minecraft.screen.slot.SlotActionType;
 
@@ -13,12 +14,14 @@ public final class AutoTotem {
     private static final int SLOT_LO = 9;       // first main-inventory handler slot
     private static final int SLOT_HI = 44;      // last hotbar handler slot (36..44 = inv 0..8)
 
-    private static int origin = -1;             // handler slot the totem was picked up from
+    private static int origin = -1;
     private static long nextActAt = 0L;
     private static long nextCheckAt = 0L;
+    private static long lastRefillAt = 0L;
     private static long pendingSince = 0L;
     private static String pendingSig = "";
     private static int stalls = 0;
+    private static int rollbacks = 0;
     private static int errors = 0;
     private static boolean hadTotem = false;
 
@@ -39,8 +42,8 @@ public final class AutoTotem {
     }
 
     private static long gap() {
-        double d = Math.max(50.0, DominatorConfig.totemDelayMs);
-        return (long) (50.0 + Math.random() * Math.max(0.0, d - 50.0));
+        double d = Math.max(60.0, DominatorConfig.totemDelayMs);
+        return (long) (60.0 + Math.random() * Math.max(0.0, d - 60.0));
     }
 
     private static String sig(PlayerScreenHandler h, ClientPlayerEntity me) {
@@ -49,14 +52,13 @@ public final class AutoTotem {
         return c.getItem() + "x" + c.getCount() + "|" + o.getItem() + "x" + o.getCount() + "|" + origin;
     }
 
-    // Track post-click state; if the server reverts it repeatedly for >700ms, back off.
     private static void arm(long now, PlayerScreenHandler h, ClientPlayerEntity me) {
         String s = sig(h, me);
         if (pendingSince > 0 && s.equals(pendingSig)) {
             if (now - pendingSince > 700L) {
                 stalls++;
                 if (stalls == 1) DominatorClient.log("[totem] click didn't land - retrying");
-                if (stalls >= 5) {
+                if (stalls >= 4) {
                     DominatorClient.log("[totem] stuck, backing off 1.5s");
                     nextCheckAt = now + 1500L;
                     reset();
@@ -71,10 +73,18 @@ public final class AutoTotem {
         nextActAt = now + gap();
     }
 
-    private static void done(long now) {
+    private static void closeInventoryPacket(ClientPlayerEntity me, PlayerScreenHandler h) {
+        if (me.networkHandler != null) {
+            me.networkHandler.sendPacket(new CloseHandledScreenC2SPacket(h.syncId));
+        }
+    }
+
+    private static void done(ClientPlayerEntity me, PlayerScreenHandler h, long now) {
+        closeInventoryPacket(me, h);
         reset();
+        lastRefillAt = now;
         nextActAt = now + gap();
-        nextCheckAt = now + Math.max(60L, (long) DominatorConfig.totemDelayMs);
+        nextCheckAt = now + Math.max(80L, (long) DominatorConfig.totemDelayMs);
     }
 
     private static void click(MinecraftClient client, ClientPlayerEntity me, PlayerScreenHandler h,
@@ -91,6 +101,7 @@ public final class AutoTotem {
         if (me == null || client.world == null || client.interactionManager == null) {
             reset();
             hadTotem = false;
+            rollbacks = 0;
             return;
         }
 
@@ -100,7 +111,17 @@ public final class AutoTotem {
         boolean offhandTotem = me.getOffHandStack().isOf(Items.TOTEM_OF_UNDYING);
 
         if (hadTotem && !offhandTotem && ownHandler) {
-            DominatorClient.log("[totem] popped - refilling");
+            // If offhand lost its totem within 450ms of our refill, the server rolled it back
+            if (now - lastRefillAt < 450L) {
+                rollbacks++;
+                long backoff = Math.min(1500L, 300L * rollbacks);
+                DominatorClient.log("[totem] server rollback detected - waiting " + backoff + "ms");
+                nextCheckAt = now + backoff;
+                reset();
+            } else {
+                rollbacks = 0;
+                DominatorClient.log("[totem] popped - refilling");
+            }
         }
         hadTotem = offhandTotem;
 
@@ -139,8 +160,10 @@ public final class AutoTotem {
         }
 
         if (offhandTotem) {
-            if (origin != -1) refills++;
-            reset();
+            if (origin != -1) {
+                refills++;
+                done(me, h, now);
+            }
             return;
         }
 
@@ -152,16 +175,27 @@ public final class AutoTotem {
         int inv = findTotem(me.getInventory());
         if (inv < 0) return;
 
+        // 1. Hotbar totem: single SWAP click on offhand (same as pressing F)
         if (inv < 9) {
-            // hotbar totem: one SWAP click on the offhand slot - same as pressing F
             click(client, me, h, OFFHAND, inv, SlotActionType.SWAP);
             swaps++;
             refills++;
-            done(now);
+            done(me, h, now);
             return;
         }
 
-        // main inventory: inv index 9..35 maps 1:1 onto handler slot 9..35
+        // 2. Main inventory totem & empty offhand: single QUICK_MOVE (Shift-Click) straight to offhand
+        if (me.getOffHandStack().isEmpty()) {
+            click(client, me, h, inv, 0, SlotActionType.QUICK_MOVE);
+            swaps++;
+            if (me.getOffHandStack().isOf(Items.TOTEM_OF_UNDYING)) {
+                refills++;
+                done(me, h, now);
+                return;
+            }
+        }
+
+        // 3. Fallback when offhand has a non-totem item: 2-step PICKUP swap
         click(client, me, h, inv, 0, SlotActionType.PICKUP);
         origin = inv;
         arm(now, h, me);
