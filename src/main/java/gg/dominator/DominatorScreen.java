@@ -22,7 +22,9 @@ public final class DominatorScreen extends Screen {
     private static final String[] K_MOD = {
         "pvpEnabled", "pvpEnabled", "pvpEnabled", "pvpEnabled",
         "humanizerEnabled", "humanizerEnabled", "humanizerEnabled", "humanizerEnabled",
-        "detectorEnabled", "itemTagsEnabled", "itemTagsEnabled",
+        "detectorEnabled",
+        "espEnabled", "espEnabled", "espEnabled", "espEnabled",
+        "itemTagsEnabled", "itemTagsEnabled",
         "storageEspEnabled", "storageEspEnabled", "storageEspEnabled", "storageEspEnabled",
         "blockEspEnabled", "blockEspEnabled", "blockEspEnabled", "blockEspEnabled",
         "baseFinderEnabled",
@@ -31,7 +33,9 @@ public final class DominatorScreen extends Screen {
     private static final String[] K_FIELD = {
         "pvpRange", "pvpSmoothDeg", "pvpOnTargetRad", "pvpSprintReset",
         "reactionMsMax", "jitterRad", "pauseChance", "swingJitter",
-        "detectRadius", "itemTagRange", "itemTagScale",
+        "detectRadius",
+        "playerFillOpacity", "playerOutlineOpacity", "playerTracers", "playerGlow",
+        "itemTagRange", "itemTagScale",
         "storageEspRange", "storageFillOpacity", "storageOutlineOpacity", "storageTracers",
         "blockEspRange", "blockFillOpacity", "blockOutlineOpacity", "blockTracers",
         "baseMinScore",
@@ -40,15 +44,17 @@ public final class DominatorScreen extends Screen {
     private static final String[] K_LABEL = {
         "Attack range", "Turn speed", "Aim tolerance", "Sprint reset",
         "Reaction delay max", "Aim wobble", "Pause chance", "Swing jitter",
-        "Detect radius", "Item tag range", "Tag scale",
+        "Detect radius",
+        "Fill opacity", "Outline opacity", "Player tracers", "Vanilla glow",
+        "Item tag range", "Tag scale",
         "Storage range", "Fill opacity", "Outline opacity", "Storage tracers",
         "Block ESP range", "Fill opacity", "Outline opacity", "Block tracers",
         "Min stash score",
         "Min score", "Hide line Y", "Underground entities"
     };
-    private static final double[] K_MIN = { 2.5, 6, 0.02, 0, 100, 0, 0.0, 0, 32, 16, 0.40, 16, 0.0, 0.0, 0, 16, 0.0, 0.0, 0, 5, 5, -64, 0 };
-    private static final double[] K_MAX = { 4.0, 90, 0.30, 1, 600, 0.08, 0.50, 0.30, 512, 128, 2.00, 256, 1.0, 1.0, 1, 160, 1.0, 1.0, 1, 60, 60, 32, 1 };
-    private static final boolean[] K_BOOL = { false, false, false, true, false, false, false, false, false, false, false, false, false, false, true, false, false, false, true, false, false, false, true };
+    private static final double[] K_MIN = { 2.5, 6, 0.02, 0, 100, 0, 0.0, 0, 32, 0.0, 0.0, 0, 0, 16, 0.40, 16, 0.0, 0.0, 0, 16, 0.0, 0.0, 0, 5, 5, -64, 0 };
+    private static final double[] K_MAX = { 4.0, 90, 0.30, 1, 600, 0.08, 0.50, 0.30, 512, 1.0, 1.0, 1, 1, 128, 2.00, 256, 1.0, 1.0, 1, 160, 1.0, 1.0, 1, 60, 60, 32, 1 };
+    private static final boolean[] K_BOOL = { false, false, false, true, false, false, false, false, false, false, false, true, true, false, false, false, false, false, true, false, false, false, true, false, false, false, true };
 
     private final Map<String, int[]> rects = new HashMap<>();
     private int tab = 0;
