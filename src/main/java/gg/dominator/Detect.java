@@ -30,6 +30,20 @@ public final class Detect {
 
     private Detect() {}
 
+    /**
+     * Filters out local player, Freecam dummy entities, and fake client-side players.
+     */
+    public static boolean isRealPlayer(ClientPlayerEntity me, PlayerEntity p) {
+        if (me == null || p == null || p == me) return false;
+        if (p.getId() < 0) return false;
+        if (p.getUuid().equals(me.getUuid())) return false;
+        if (p.getName().getString().equals(me.getName().getString())) return false;
+        if (me.networkHandler != null && me.networkHandler.getPlayerListEntry(p.getUuid()) == null) {
+            return false;
+        }
+        return true;
+    }
+
     static void fail(Throwable t) {
         if (errors++ < 3) DominatorClient.log("detect error: " + t);
     }
@@ -45,7 +59,12 @@ public final class Detect {
         Set<Integer> seen = new HashSet<>();
 
         for (PlayerEntity p : client.world.getPlayers()) {
-            if (p == me) continue;
+            if (!isRealPlayer(me, p)) {
+                if (glowing.remove(p.getId())) {
+                    p.setGlowing(false);
+                }
+                continue;
+            }
             int id = p.getId();
             seen.add(id);
             double dx = p.getX() - me.getX();
@@ -96,7 +115,7 @@ public final class Detect {
             Rec r = e.getValue();
             if (seen.contains(e.getKey()) && now - r.lastSeen < 3000) continue;
             it.remove();
-            if (glowing.remove(e.getKey())) { /* chunk unloaded, glow goes with the entity */ }
+            glowing.remove(e.getKey());
             if (r.announced) {
                 DominatorClient.log("- " + r.name + " (gone after "
                         + ((now - r.firstSeen) / 1000) + "s)");
