@@ -81,7 +81,7 @@ public final class Detect {
             r.facing = facingUs(p, me);
             r.inView = inView(me, p);
 
-            if (DominatorConfig.espEnabled && d <= DominatorConfig.detectRadius) {
+            if (DominatorConfig.espEnabled && DominatorConfig.playerGlow && d <= DominatorConfig.detectRadius) {
                 p.setGlowing(true);
                 glowing.add(id);
             } else if (glowing.contains(id)) {
