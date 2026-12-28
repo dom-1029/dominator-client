@@ -29,6 +29,7 @@ public class DominatorClient implements ClientModInitializer {
                 KeyBinding.Category.MISC));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            PerfBoost.onTick(client);
             while (menuKey.wasPressed()) {
                 if (client.currentScreen == null) client.setScreen(new DominatorScreen());
             }
@@ -43,7 +44,10 @@ public class DominatorClient implements ClientModInitializer {
         ClientChunkEvents.CHUNK_UNLOAD.register((world, chunk) -> WorldEsp.onChunkUnload(chunk.getPos()));
 
         HudElementRegistry.addLast(Identifier.of(MOD_ID, "hud"), new DominatorHud());
-        WorldRenderEvents.AFTER_ENTITIES.register(WorldEsp::renderWorld);
+        WorldRenderEvents.AFTER_ENTITIES.register(ctx -> {
+            PerfBoost.onFrame();
+            WorldEsp.renderWorld(ctx);
+        });
 
         log("Dominator Client ready - press Right Shift in game for the GUI");
     }
