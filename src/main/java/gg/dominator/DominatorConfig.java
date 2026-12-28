@@ -28,6 +28,10 @@ public final class DominatorConfig {
     public static boolean blockEspEnabled = false;
     public static boolean baseFinderEnabled = true;
     public static boolean deepslateEnabled = true;
+    public static boolean perfBoostEnabled = true;
+
+    // performance
+    public static boolean unfocusedFpsLimit = true;
 
     // pvp
     public static double pvpRange = 3.0;
@@ -108,6 +112,7 @@ public final class DominatorConfig {
 
     // { field, title, risky }
     public static final String[][] MODULES = {
+        { "perfBoostEnabled", "FPS Boost", "0" },
         { "pvpEnabled", "PvP", "1" },
         { "humanizerEnabled", "Humanizer", "0" },
         { "detectorEnabled", "Player Detector", "0" },
