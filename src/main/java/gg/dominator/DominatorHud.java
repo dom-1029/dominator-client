@@ -16,28 +16,25 @@ import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 
 public final class DominatorHud implements HudElement {
-    // Theme palette
-    private static final int BG_HEADER = 0xE60B0D13;
-    private static final int BG_CARD   = 0xCC0E1118;
-    private static final int BG_ROW    = 0xB811151E;
-    private static final int BORDER    = 0xFF232836;
-    private static final int ACCENT    = 0xFF7C8CFF;
-    private static final int TEXT_PRI  = 0xFFF3F4F6;
-    private static final int TEXT_SEC  = 0xFF9CA3AF;
-    private static final int TEXT_MUT  = 0xFF6B7280;
+    // Meteor-inspired clean palette (high-contrast shadowed text + minimal translucent backing)
+    private static final int ACCENT     = 0xFF9161FF; // Meteor signature violet
+    private static final int TEXT_WHITE = 0xFFFFFFFF;
+    private static final int TEXT_GRAY  = 0xFFAAAAAA;
+    private static final int TEXT_DARK  = 0xFF777777;
+    private static final int ROW_BG     = 0x48000000;
 
-    private static final class ModuleRow {
+    private static final class ModuleEntry {
         final String name;
-        final String meta;
-        final int accent;
+        final String info;
+        final int color;
         final int width;
 
-        ModuleRow(TextRenderer tr, String name, String meta, int accent) {
+        ModuleEntry(TextRenderer tr, String name, String info, int color) {
             this.name = name;
-            this.meta = meta;
-            this.accent = accent;
+            this.info = info;
+            this.color = color;
             int w = tr.getWidth(name);
-            if (!meta.isEmpty()) w += 5 + tr.getWidth(meta);
+            if (!info.isEmpty()) w += tr.getWidth(" " + info);
             this.width = w;
         }
     }
@@ -56,174 +53,128 @@ public final class DominatorHud implements HudElement {
         int winW = client.getWindow().getScaledWidth();
         int winH = client.getWindow().getScaledHeight();
 
-        renderTopLeftTelemetry(ctx, client, player, tr);
-        renderTopRightArrayList(ctx, tr, winW);
-        renderBottomLeftRadar(ctx, tr, player, winH);
-        renderEquipmentStrip(ctx, tr, player, winW, winH);
+        renderTopLeftInfo(ctx, client, player, tr);
+        renderTopRightModules(ctx, tr, winW);
+        renderBottomLeftPlayers(ctx, tr, winH);
+        renderArmorHud(ctx, tr, player, winW, winH);
     }
 
     // -------------------------------------------------------------------------
-    // 1. TOP-LEFT: Brand Pill & Live Telemetry Bar (FPS, Coords, Dimension, Speed)
+    // 1. TOP-LEFT: Meteor-Style Watermark & Stacked Key-Value Info Lines
     // -------------------------------------------------------------------------
-    private static void renderTopLeftTelemetry(DrawContext ctx, MinecraftClient client, ClientPlayerEntity player, TextRenderer tr) {
-        int x = 8;
-        int y = 8;
+    private static void renderTopLeftInfo(DrawContext ctx, MinecraftClient client, ClientPlayerEntity player, TextRenderer tr) {
+        int x = 4;
+        int y = 4;
+        int lineH = 10;
 
-        // Brand bar
-        String brand = "DOMINATOR";
-        String ver = "1.21.11";
-        int fps = client.getCurrentFps();
-        String fpsStr = fps + " FPS";
+        // Watermark: "Dominator 1.21.11"
+        String title = "Dominator";
+        String ver = " 1.21.11";
+        ctx.drawText(tr, title, x, y, ACCENT, true);
+        ctx.drawText(tr, ver, x + tr.getWidth(title), y, TEXT_GRAY, true);
+        y += lineH + 2;
 
-        int brandW = tr.getWidth(brand);
-        int verW = tr.getWidth(ver);
-        int fpsW = tr.getWidth(fpsStr);
-        int headerW = brandW + verW + fpsW + 30;
+        // FPS
+        drawKeyVal(ctx, tr, x, y, "FPS ", String.valueOf(client.getCurrentFps()), TEXT_WHITE);
+        y += lineH;
 
-        drawBox(ctx, x, y, headerW, 17, BG_HEADER, BORDER);
-        ctx.fill(x, y, x + 2, y + 17, ACCENT);
+        // Speed (m/s)
+        Vec3d vel = player.getVelocity();
+        double speed = Math.hypot(vel.x, vel.z) * 20.0;
+        drawKeyVal(ctx, tr, x, y, "Speed ", String.format(Locale.ROOT, "%.1f m/s", speed), TEXT_WHITE);
+        y += lineH;
 
-        int cx = x + 7;
-        ctx.drawText(tr, brand, cx, y + 5, TEXT_PRI, true);
-        cx += brandW + 5;
-        ctx.drawText(tr, ver, cx, y + 5, ACCENT, false);
-        cx += verW + 6;
-        ctx.fill(cx, y + 4, cx + 1, y + 13, BORDER);
-        cx += 6;
-        int fpsCol = fps >= 60 ? 0xFF6EE7B7 : (fps >= 30 ? 0xFFFBBF24 : 0xFFFF6B6B);
-        ctx.drawText(tr, fpsStr, cx, y + 5, fpsCol, false);
-
-        y += 20;
-
-        // Coordinates & Speed Pill
+        // XYZ + Nether/Overworld bracketed conversion
         int px = (int) Math.floor(player.getX());
         int py = (int) Math.floor(player.getY());
         int pz = (int) Math.floor(player.getZ());
 
+        String xyzLabel = "XYZ ";
+        String xyzVal = px + ", " + py + ", " + pz;
+        ctx.drawText(tr, xyzLabel, x, y, TEXT_GRAY, true);
+        int cx = x + tr.getWidth(xyzLabel);
+        ctx.drawText(tr, xyzVal, cx, y, TEXT_WHITE, true);
+        cx += tr.getWidth(xyzVal);
+
         boolean inNether = client.world.getRegistryKey() == World.NETHER;
         boolean inEnd = client.world.getRegistryKey() == World.END;
-
-        String posLabel = "XYZ ";
-        String posVal = px + ", " + py + ", " + pz;
-
-        String altLabel = "";
-        String altVal = "";
         if (!inEnd) {
-            if (inNether) {
-                altLabel = "OW ";
-                altVal = (px * 8) + ", " + (pz * 8);
-            } else {
-                altLabel = "NETHER ";
-                altVal = (px / 8) + ", " + (pz / 8);
-            }
+            String alt = inNether
+                    ? " [" + (px * 8) + ", " + (pz * 8) + "]"
+                    : " [" + (px / 8) + ", " + (pz / 8) + "]";
+            ctx.drawText(tr, alt, cx, y, TEXT_DARK, true);
         }
+    }
 
-        Vec3d vel = player.getVelocity();
-        double horizSpeed = Math.hypot(vel.x, vel.z) * 20.0;
-        String spdLabel = "SPD ";
-        String spdVal = String.format(Locale.ROOT, "%.1f b/s", horizSpeed);
-
-        int infoW = 14 + tr.getWidth(posLabel + posVal) + tr.getWidth(spdLabel + spdVal) + 12;
-        if (!altLabel.isEmpty()) {
-            infoW += tr.getWidth(altLabel + altVal) + 12;
-        }
-
-        drawBox(ctx, x, y, infoW, 15, BG_CARD, BORDER);
-        int ix = x + 6;
-        ctx.drawText(tr, posLabel, ix, y + 4, TEXT_MUT, false);
-        ix += tr.getWidth(posLabel);
-        ctx.drawText(tr, posVal, ix, y + 4, TEXT_PRI, false);
-        ix += tr.getWidth(posVal) + 6;
-
-        if (!altLabel.isEmpty()) {
-            ctx.fill(ix, y + 3, ix + 1, y + 12, BORDER);
-            ix += 6;
-            ctx.drawText(tr, altLabel, ix, y + 4, inNether ? 0xFF6EE7B7 : 0xFFFF8787, false);
-            ix += tr.getWidth(altLabel);
-            ctx.drawText(tr, altVal, ix, y + 4, TEXT_SEC, false);
-            ix += tr.getWidth(altVal) + 6;
-        }
-
-        ctx.fill(ix, y + 3, ix + 1, y + 12, BORDER);
-        ix += 6;
-        ctx.drawText(tr, spdLabel, ix, y + 4, TEXT_MUT, false);
-        ix += tr.getWidth(spdLabel);
-        ctx.drawText(tr, spdVal, ix, y + 4, TEXT_SEC, false);
+    private static void drawKeyVal(DrawContext ctx, TextRenderer tr, int x, int y, String key, String val, int valColor) {
+        ctx.drawText(tr, key, x, y, TEXT_GRAY, true);
+        ctx.drawText(tr, val, x + tr.getWidth(key), y, valColor, true);
     }
 
     // -------------------------------------------------------------------------
-    // 2. TOP-RIGHT: Sorted "Staircase" Active Modules ArrayList
+    // 2. TOP-RIGHT: Meteor-Style Active Modules List
     // -------------------------------------------------------------------------
-    private static void renderTopRightArrayList(DrawContext ctx, TextRenderer tr, int winW) {
-        List<ModuleRow> list = new ArrayList<>();
+    private static void renderTopRightModules(DrawContext ctx, TextRenderer tr, int winW) {
+        List<ModuleEntry> modules = new ArrayList<>();
 
         if (DominatorConfig.pvpEnabled) {
-            list.add(new ModuleRow(tr, "PvP Combat", String.format(Locale.ROOT, "%.1fm", DominatorConfig.pvpRange), 0xFFFF6B6B));
+            modules.add(new ModuleEntry(tr, "PvP", String.format(Locale.ROOT, "%.1f", DominatorConfig.pvpRange), 0xFFFF5555));
         }
         if (DominatorConfig.espEnabled) {
-            list.add(new ModuleRow(tr, "Player ESP", "", 0xFF6EE7B7));
+            modules.add(new ModuleEntry(tr, "Player ESP", "", 0xFF55FF55));
         }
         if (DominatorConfig.playerTagsEnabled) {
-            list.add(new ModuleRow(tr, "Nametags", "", 0xFFF472B6));
+            modules.add(new ModuleEntry(tr, "Nametags", "", 0xFFFF77CC));
         }
         if (DominatorConfig.detectorEnabled) {
-            list.add(new ModuleRow(tr, "Player Radar", (int) DominatorConfig.detectRadius + "m", 0xFF34D399));
+            modules.add(new ModuleEntry(tr, "Radar", String.valueOf((int) DominatorConfig.detectRadius), 0xFF55FFAA));
         }
         if (DominatorConfig.storageEspEnabled) {
-            list.add(new ModuleRow(tr, "Storage ESP", (int) DominatorConfig.storageEspRange + "m", 0xFFF59E0B));
+            modules.add(new ModuleEntry(tr, "Storage ESP", String.valueOf((int) DominatorConfig.storageEspRange), 0xFFFFAA00));
         }
         if (DominatorConfig.blockEspEnabled) {
-            list.add(new ModuleRow(tr, "Block ESP", DominatorConfig.enabledEspBlocks.size() + " blk", 0xFF38BDF8));
+            modules.add(new ModuleEntry(tr, "Block ESP", String.valueOf(DominatorConfig.enabledEspBlocks.size()), 0xFF55FFFF));
         }
         if (DominatorConfig.itemTagsEnabled) {
-            list.add(new ModuleRow(tr, "Item Tags", (int) DominatorConfig.itemTagRange + "m", 0xFFA78BFA));
+            modules.add(new ModuleEntry(tr, "Item Tags", String.valueOf((int) DominatorConfig.itemTagRange), 0xFFAA88FF));
         }
         if (DominatorConfig.baseFinderEnabled) {
-            list.add(new ModuleRow(tr, "Stash Finder", DominatorConfig.baseMinScore + "+", 0xFFFBBF24));
+            modules.add(new ModuleEntry(tr, "Stash Finder", String.valueOf(DominatorConfig.baseMinScore), 0xFFFFD700));
         }
         if (DominatorConfig.deepslateEnabled) {
-            list.add(new ModuleRow(tr, "Deepslate Scan", "Y<" + DominatorConfig.dsMaxY, 0xFF94A3B8));
+            modules.add(new ModuleEntry(tr, "Deepslate Scan", "Y<" + DominatorConfig.dsMaxY, 0xFF94A3B8));
         }
         if (DominatorConfig.perfBoostEnabled) {
-            list.add(new ModuleRow(tr, "FPS Boost", "", 0xFF60A5FA));
+            modules.add(new ModuleEntry(tr, "FPS Boost", "", 0xFF60A5FA));
         }
 
-        if (list.isEmpty()) return;
+        if (modules.isEmpty()) return;
 
-        // Sort longest to shortest for a clean staircase silhouette
-        list.sort((a, b) -> Integer.compare(b.width, a.width));
+        modules.sort((a, b) -> Integer.compare(b.width, a.width));
 
-        int rightEdge = winW - 8;
-        int y = 8;
+        int right = winW - 2;
+        int y = 3;
+        int rowH = 11;
 
-        for (int i = 0; i < list.size(); i++) {
-            ModuleRow m = list.get(i);
-            int boxW = m.width + 14;
-            int x = rightEdge - boxW;
+        for (ModuleEntry m : modules) {
+            int left = right - m.width - 7;
+            ctx.fill(left, y, right, y + rowH, ROW_BG);
+            ctx.fill(right - 2, y, right, y + rowH, m.color);
 
-            ctx.fill(x, y, rightEdge, y + 14, BG_ROW);
-            // Subtle left & bottom hairline for crisp separation
-            ctx.fill(x, y, x + 1, y + 14, BORDER);
-            if (i == list.size() - 1) {
-                ctx.fill(x, y + 13, rightEdge, y + 14, BORDER);
+            int tx = left + 3;
+            ctx.drawText(tr, m.name, tx, y + 2, TEXT_WHITE, true);
+            if (!m.info.isEmpty()) {
+                tx += tr.getWidth(m.name);
+                ctx.drawText(tr, " " + m.info, tx, y + 2, TEXT_GRAY, true);
             }
-            // Right-edge color accent bar
-            ctx.fill(rightEdge - 2, y, rightEdge, y + 14, m.accent);
-
-            int tx = x + 6;
-            ctx.drawText(tr, m.name, tx, y + 3, TEXT_PRI, false);
-            if (!m.meta.isEmpty()) {
-                tx += tr.getWidth(m.name) + 5;
-                ctx.drawText(tr, m.meta, tx, y + 3, TEXT_MUT, false);
-            }
-            y += 14;
+            y += rowH;
         }
     }
 
     // -------------------------------------------------------------------------
-    // 3. BOTTOM-LEFT: Tactical Nearby Players Radar Card
+    // 3. BOTTOM-LEFT: Meteor-Style Nearby Players List
     // -------------------------------------------------------------------------
-    private static void renderBottomLeftRadar(DrawContext ctx, TextRenderer tr, ClientPlayerEntity player, int winH) {
+    private static void renderBottomLeftPlayers(DrawContext ctx, TextRenderer tr, int winH) {
         if (!DominatorConfig.detectorEnabled && !DominatorConfig.espEnabled) return;
 
         List<Detect.Rec> players = new ArrayList<>(Detect.tracked.values());
@@ -231,65 +182,32 @@ public final class DominatorHud implements HudElement {
         if (players.isEmpty()) return;
 
         players.sort((a, b) -> Double.compare(a.dist, b.dist));
-        int shown = Math.min(players.size(), 7);
+        int shown = Math.min(players.size(), 8);
 
-        int panelW = 166;
-        int totalH = 16 + (shown * 14) + 2;
-        int x = 8;
-        // Leave bottom clearance so chat input never collides with the card
-        int y = Math.min(winH - totalH - 42, winH / 2 + 40);
+        int x = 4;
+        int lineH = 10;
+        int blockH = (shown + 1) * lineH;
+        // Sits cleanly in bottom-left above where chat lines appear
+        int y = Math.min(winH - blockH - 48, winH / 2 + 20);
         if (y < 52) y = 52;
 
-        int threats = 0;
-        for (Detect.Rec r : players) if (r.facing) threats++;
-
-        drawBox(ctx, x, y, panelW, 16, BG_HEADER, BORDER);
-        ctx.fill(x, y, x + 2, y + 16, threats > 0 ? 0xFFFF6B6B : 0xFF6EE7B7);
-
-        ctx.drawText(tr, "NEARBY PLAYERS", x + 7, y + 4, TEXT_SEC, false);
-        String badge = threats > 0 ? (threats + " ALERT") : String.valueOf(players.size());
-        int badgeCol = threats > 0 ? 0xFFFF8787 : 0xFF6EE7B7;
-        ctx.drawText(tr, badge, x + panelW - tr.getWidth(badge) - 6, y + 4, badgeCol, false);
-
-        int ry = y + 16;
-        int myY = (int) Math.floor(player.getY());
+        ctx.drawText(tr, "Players (" + players.size() + ")", x, y, ACCENT, true);
+        y += lineH + 1;
 
         for (int i = 0; i < shown; i++) {
             Detect.Rec r = players.get(i);
-            ctx.fill(x, ry, x + panelW, ry + 14, BG_CARD);
-            ctx.fill(x, ry, x + 1, ry + 14, BORDER);
-            ctx.fill(x + panelW - 1, ry, x + panelW, ry + 14, BORDER);
-            if (i == shown - 1) ctx.fill(x, ry + 13, x + panelW, ry + 14, BORDER);
-
-            ctx.fill(x, ry, x + 2, ry + 14, r.facing ? 0xFFFF6B6B : 0xFF2D3342);
-
-            String name = r.name;
-            if (tr.getWidth(name) > 84) {
-                while (name.length() > 3 && tr.getWidth(name + "..") > 84) {
-                    name = name.substring(0, name.length() - 1);
-                }
-                name += "..";
-            }
-
-            int dy = r.y - myY;
-            String yArrow = dy > 4 ? "▲" : (dy < -4 ? "▼" : "•");
-            int arrowCol = dy > 4 ? 0xFF38BDF8 : (dy < -4 ? 0xFFFBBF24 : TEXT_MUT);
-
-            String distStr = Math.round(r.dist) + "m";
-            int distW = tr.getWidth(distStr);
-
-            ctx.drawText(tr, yArrow, x + 6, ry + 3, arrowCol, false);
-            ctx.drawText(tr, name, x + 15, ry + 3, r.facing ? 0xFFFF9E9E : TEXT_PRI, false);
-            ctx.drawText(tr, distStr, x + panelW - distW - 6, ry + 3, r.facing ? 0xFFFF8787 : TEXT_SEC, false);
-
-            ry += 14;
+            String dist = " " + Math.round(r.dist) + "m";
+            int nameCol = r.facing ? 0xFFFF6B6B : TEXT_WHITE;
+            ctx.drawText(tr, r.name, x, y, nameCol, true);
+            ctx.drawText(tr, dist, x + tr.getWidth(r.name), y, r.facing ? 0xFFFF8787 : TEXT_GRAY, true);
+            y += lineH;
         }
     }
 
     // -------------------------------------------------------------------------
-    // 4. BOTTOM-CENTER: Minimalist Armor & Offhand Durability Strip
+    // 4. BOTTOM-CENTER: Meteor-Style Armor & Offhand Icons + Percentage
     // -------------------------------------------------------------------------
-    private static void renderEquipmentStrip(DrawContext ctx, TextRenderer tr, ClientPlayerEntity player, int winW, int winH) {
+    private static void renderArmorHud(DrawContext ctx, TextRenderer tr, ClientPlayerEntity player, int winW, int winH) {
         EquipmentSlot[] slots = {
             EquipmentSlot.HEAD,
             EquipmentSlot.CHEST,
@@ -305,37 +223,30 @@ public final class DominatorHud implements HudElement {
         }
         if (items.isEmpty()) return;
 
-        int slotW = 22;
-        int totalW = items.size() * slotW + 4;
-        int x = (winW - totalW) / 2;
-        int y = winH - 56; // sits cleanly above health/armor/hunger bars
+        int spacing = 22;
+        int totalW = items.size() * spacing;
+        int startX = (winW - totalW) / 2;
+        int y = winH - 55;
 
-        drawBox(ctx, x, y, totalW, 22, BG_CARD, BORDER);
+        for (int i = 0; i < items.size(); i++) {
+            ItemStack st = items.get(i);
+            int ix = startX + i * spacing + 3;
+            ctx.drawItem(st, ix, y);
 
-        int ix = x + 3;
-        for (ItemStack st : items) {
-            ctx.drawItem(st, ix + 2, y + 2);
             if (st.getCount() > 1) {
                 String cnt = String.valueOf(st.getCount());
-                ctx.drawText(tr, cnt, ix + 19 - tr.getWidth(cnt), y + 11, TEXT_PRI, true);
+                ctx.drawText(tr, cnt, ix + 16 - tr.getWidth(cnt), y + 9, TEXT_WHITE, true);
             } else if (st.isDamageable()) {
                 int max = st.getMaxDamage();
                 int rem = Math.max(0, max - st.getDamage());
-                float pct = max > 0 ? (float) rem / max : 1.0f;
-                int barW = Math.max(1, Math.round(16 * pct));
-                int barCol = pct > 0.5f ? 0xFF6EE7B7 : (pct > 0.2f ? 0xFFFBBF24 : 0xFFFF6B6B);
-                ctx.fill(ix + 2, y + 18, ix + 18, y + 20, 0xFF1F2430);
-                ctx.fill(ix + 2, y + 18, ix + 2 + barW, y + 20, barCol);
-            }
-            ix += slotW;
-        }
-    }
+                int pct = max > 0 ? Math.round((rem * 100.0f) / max) : 100;
+                String pctStr = pct + "%";
+                int pctCol = pct > 50 ? 0xFF55FF55 : (pct > 20 ? 0xFFFFAA00 : 0xFFFF5555);
 
-    private static void drawBox(DrawContext ctx, int x, int y, int w, int h, int fill, int border) {
-        ctx.fill(x, y, x + w, y + h, fill);
-        ctx.fill(x, y, x + w, y + 1, border);
-        ctx.fill(x, y + h - 1, x + w, y + h, border);
-        ctx.fill(x, y, x + 1, y + h, border);
-        ctx.fill(x + w - 1, y, x + w, y + h, border);
+                // Draw compact percentage label centered just above the item icon
+                int tx = ix + 8 - (tr.getWidth(pctStr) / 2);
+                ctx.drawText(tr, pctStr, tx, y - 8, pctCol, true);
+            }
+        }
     }
 }
