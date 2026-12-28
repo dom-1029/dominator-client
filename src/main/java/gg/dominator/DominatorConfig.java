@@ -45,9 +45,13 @@ public final class DominatorConfig {
     public static double minMoveDeg = 0.6;
     public static double swingJitter = 0.07;
 
-    // detector / esp / item tags
+    // detector / player esp / item tags
     public static double detectRadius = 160;
     public static boolean detectAnnounce = true;
+    public static double playerFillOpacity = 0.25;
+    public static double playerOutlineOpacity = 0.85;
+    public static boolean playerTracers = false;
+    public static boolean playerGlow = true;
     public static double itemTagRange = 64;
     public static double itemTagScale = 0.85;
 
@@ -60,7 +64,6 @@ public final class DominatorConfig {
     public static boolean blockTracers = true;
     public static double blockFillOpacity = 0.25;
     public static double blockOutlineOpacity = 0.85;
-
 
     // Preset list of blocks shown in the BLOCKS tab + currently activated ones
     public static final List<String> PRESET_ESP_BLOCKS = new ArrayList<>(Arrays.asList(
@@ -108,7 +111,7 @@ public final class DominatorConfig {
         { "pvpEnabled", "PvP", "1" },
         { "humanizerEnabled", "Humanizer", "0" },
         { "detectorEnabled", "Player Detector", "0" },
-        { "espEnabled", "Player Glow ESP", "0" },
+        { "espEnabled", "Player ESP", "0" },
         { "itemTagsEnabled", "Item Nametags", "0" },
         { "storageEspEnabled", "Storage ESP", "0" },
         { "blockEspEnabled", "Block ESP", "0" },
