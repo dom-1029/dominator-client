@@ -40,6 +40,8 @@ public final class WorldEsp {
         final Block block;
         final int color;
         double minX, minY, minZ, maxX, maxY, maxZ;
+        // Flat array of world-space line segments: [x1, y1, z1, x2, y2, z2, ...]
+        float[] edges;
         boolean ready;
 
         TrackedBlock(BlockPos pos, Block block, int color) {
@@ -56,7 +58,8 @@ public final class WorldEsp {
     private static String lastBlockSig = "";
     private static int tickCounter = 0;
 
-    private static final Vector3f VEC = new Vector3f();
+    private static final Vector3f VEC_A = new Vector3f();
+    private static final Vector3f VEC_B = new Vector3f();
     private static final Quaternionf INV_ROT = new Quaternionf();
 
     private WorldEsp() {}
@@ -99,7 +102,6 @@ public final class WorldEsp {
         int pChunkX = client.player.getBlockX() >> 4;
         int pChunkZ = client.player.getBlockZ() >> 4;
 
-        // Cache storage blocks every 10 ticks for high FPS
         if (DominatorConfig.storageEspEnabled) {
             if (tickCounter % 10 == 0 || STORAGE_CACHE.isEmpty()) {
                 STORAGE_CACHE.clear();
@@ -124,7 +126,7 @@ public final class WorldEsp {
                             if (state.isAir()) continue;
 
                             TrackedBlock tb = new TrackedBlock(bp, state.getBlock(), col);
-                            cacheBounds(client.world, tb, state);
+                            cacheShape(client.world, tb, state);
                             STORAGE_CACHE.add(tb);
                             if (STORAGE_CACHE.size() >= 500) return;
                         }
@@ -174,16 +176,54 @@ public final class WorldEsp {
         }
     }
 
-    private static void cacheBounds(ClientWorld world, TrackedBlock tb, BlockState state) {
+    private static void cacheShape(ClientWorld world, TrackedBlock tb, BlockState state) {
         VoxelShape shape = state.getOutlineShape(world, tb.pos);
         Box b = shape.isEmpty() ? new Box(0, 0, 0, 1, 1, 1) : shape.getBoundingBox();
-        tb.minX = tb.pos.getX() + b.minX;
-        tb.minY = tb.pos.getY() + b.minY;
-        tb.minZ = tb.pos.getZ() + b.minZ;
-        tb.maxX = tb.pos.getX() + b.maxX;
-        tb.maxY = tb.pos.getY() + b.maxY;
-        tb.maxZ = tb.pos.getZ() + b.maxZ;
+
+        double bx = tb.pos.getX();
+        double by = tb.pos.getY();
+        double bz = tb.pos.getZ();
+
+        tb.minX = bx + b.minX;
+        tb.minY = by + b.minY;
+        tb.minZ = bz + b.minZ;
+        tb.maxX = bx + b.maxX;
+        tb.maxY = by + b.maxY;
+        tb.maxZ = bz + b.maxZ;
+
+        // Extract exact exterior edges of the VoxelShape (handles hoppers, chests, slabs, cauldrons, etc.)
+        List<Float> edgeList = new ArrayList<>(72);
+        if (shape.isEmpty()) {
+            addBoxEdges(edgeList, (float) tb.minX, (float) tb.minY, (float) tb.minZ,
+                    (float) tb.maxX, (float) tb.maxY, (float) tb.maxZ);
+        } else {
+            shape.forEachEdge((x1, y1, z1, x2, y2, z2) -> {
+                edgeList.add((float) (bx + x1));
+                edgeList.add((float) (by + y1));
+                edgeList.add((float) (bz + z1));
+                edgeList.add((float) (bx + x2));
+                edgeList.add((float) (by + y2));
+                edgeList.add((float) (bz + z2));
+            });
+        }
+
+        float[] arr = new float[edgeList.size()];
+        for (int i = 0; i < arr.length; i++) {
+            arr[i] = edgeList.get(i);
+        }
+        tb.edges = arr;
         tb.ready = true;
+    }
+
+    private static void addBoxEdges(List<Float> out, float x1, float y1, float z1, float x2, float y2, float z2) {
+        float[][] segs = {
+            {x1, y1, z1, x2, y1, z1}, {x2, y1, z1, x2, y1, z2}, {x2, y1, z2, x1, y1, z2}, {x1, y1, z2, x1, y1, z1},
+            {x1, y2, z1, x2, y2, z1}, {x2, y2, z1, x2, y2, z2}, {x2, y2, z2, x1, y2, z2}, {x1, y2, z2, x1, y2, z1},
+            {x1, y1, z1, x1, y2, z1}, {x2, y1, z1, x2, y2, z1}, {x2, y1, z2, x2, y2, z2}, {x1, y1, z2, x1, y2, z2}
+        };
+        for (float[] s : segs) {
+            for (float v : s) out.add(v);
+        }
     }
 
     private static List<TrackedBlock> scanChunk(ClientWorld world, WorldChunk chunk) {
@@ -206,7 +246,7 @@ public final class WorldEsp {
                         Block b = st.getBlock();
                         if (ACTIVE_BLOCKS.contains(b)) {
                             TrackedBlock tb = new TrackedBlock(new BlockPos(cx + x, baseY + sy, cz + z), b, colorForBlock(b));
-                            cacheBounds(world, tb, st);
+                            cacheShape(world, tb, st);
                             list.add(tb);
                             if (list.size() >= 300) return list;
                         }
@@ -286,6 +326,10 @@ public final class WorldEsp {
                                    int fillAlpha, int lineAlpha, boolean tracers) {
         if (list.isEmpty() || (fillAlpha == 0 && lineAlpha == 0 && !tracers)) return;
 
+        float camX = (float) camPos.x;
+        float camY = (float) camPos.y;
+        float camZ = (float) camPos.z;
+
         Iterator<TrackedBlock> it = list.iterator();
         while (it.hasNext()) {
             TrackedBlock tb = it.next();
@@ -295,71 +339,100 @@ public final class WorldEsp {
                 continue;
             }
             if (tb.pos.getSquaredDistance(camPos) > maxRangeSq) continue;
-            if (!tb.ready) cacheBounds(world, tb, st);
-
-            // Project 8 corners into 2D screen bounds; skip if any corner is behind camera
-            float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE;
-            float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
-            boolean valid = true;
-
-            for (int c = 0; c < 8; c++) {
-                double wx = ((c & 1) != 0 ? tb.maxX : tb.minX) - camPos.x;
-                double wy = ((c & 4) != 0 ? tb.maxY : tb.minY) - camPos.y;
-                double wz = ((c & 2) != 0 ? tb.maxZ : tb.minZ) - camPos.z;
-
-                VEC.set((float) wx, (float) wy, (float) wz);
-                INV_ROT.transform(VEC);
-
-                if (VEC.z >= -0.2f) {
-                    valid = false;
-                    break;
-                }
-
-                double depth = -VEC.z;
-                float sx = (float) (((VEC.x / (depth * tanX)) + 1.0) * 0.5 * winW);
-                float sy = (float) ((1.0 - (VEC.y / (depth * tanY))) * 0.5 * winH);
-
-                if (sx < minX) minX = sx;
-                if (sx > maxX) maxX = sx;
-                if (sy < minY) minY = sy;
-                if (sy > maxY) maxY = sy;
-            }
-
-            if (!valid || maxX < 0 || minX > winW || maxY < 0 || minY > winH) continue;
-
-            int x1 = Math.max(0, Math.round(minX));
-            int y1 = Math.max(0, Math.round(minY));
-            int x2 = Math.min(winW, Math.round(maxX));
-            int y2 = Math.min(winH, Math.round(maxY));
-            if (x2 <= x1 || y2 <= y1) continue;
+            if (!tb.ready || tb.edges == null) cacheShape(world, tb, st);
 
             int rgb = tb.color & 0x00FFFFFF;
 
-            // Translucent fill
+            // 1. Optional subtle translucent fill across the block's screen silhouette
             if (fillAlpha != 0) {
-                ctx.fill(x1, y1, x2, y2, rgb | fillAlpha);
+                float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE;
+                float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+                boolean boxOk = true;
+
+                for (int c = 0; c < 8; c++) {
+                    double wx = ((c & 1) != 0 ? tb.maxX : tb.minX) - camPos.x;
+                    double wy = ((c & 4) != 0 ? tb.maxY : tb.minY) - camPos.y;
+                    double wz = ((c & 2) != 0 ? tb.maxZ : tb.minZ) - camPos.z;
+
+                    VEC_A.set((float) wx, (float) wy, (float) wz);
+                    INV_ROT.transform(VEC_A);
+
+                    if (VEC_A.z >= -0.25f) {
+                        boxOk = false;
+                        break;
+                    }
+
+                    double depth = -VEC_A.z;
+                    float sx = (float) (((VEC_A.x / (depth * tanX)) + 1.0) * 0.5 * winW);
+                    float sy = (float) ((1.0 - (VEC_A.y / (depth * tanY))) * 0.5 * winH);
+                    if (sx < minX) minX = sx;
+                    if (sx > maxX) maxX = sx;
+                    if (sy < minY) minY = sy;
+                    if (sy > maxY) maxY = sy;
+                }
+
+                if (boxOk && maxX >= 0 && minX <= winW && maxY >= 0 && minY <= winH) {
+                    int fx1 = Math.max(0, Math.round(minX));
+                    int fy1 = Math.max(0, Math.round(minY));
+                    int fx2 = Math.min(winW, Math.round(maxX));
+                    int fy2 = Math.min(winH, Math.round(maxY));
+                    if (fx2 > fx1 && fy2 > fy1) {
+                        ctx.fill(fx1, fy1, fx2, fy2, rgb | fillAlpha);
+                    }
+                }
             }
 
-            // Crisp 1px box outline
+            // 2. Exact VoxelShape contour lines (surrounds hoppers, chests, slabs, etc. accurately)
             if (lineAlpha != 0) {
                 int outCol = rgb | lineAlpha;
-                ctx.fill(x1, y1, x2, y1 + 1, outCol);
-                ctx.fill(x1, y2 - 1, x2, y2, outCol);
-                ctx.fill(x1, y1, x1 + 1, y2, outCol);
-                ctx.fill(x2 - 1, y1, x2, y2, outCol);
+                float[] edges = tb.edges;
+                for (int i = 0; i < edges.length; i += 6) {
+                    VEC_A.set(edges[i] - camX, edges[i + 1] - camY, edges[i + 2] - camZ);
+                    VEC_B.set(edges[i + 3] - camX, edges[i + 4] - camY, edges[i + 5] - camZ);
+                    INV_ROT.transform(VEC_A);
+                    INV_ROT.transform(VEC_B);
+
+                    if (VEC_A.z >= -0.25f || VEC_B.z >= -0.25f) continue;
+
+                    double dA = -VEC_A.z;
+                    double dB = -VEC_B.z;
+                    int x0 = (int) Math.round(((VEC_A.x / (dA * tanX)) + 1.0) * 0.5 * winW);
+                    int y0 = (int) Math.round((1.0 - (VEC_A.y / (dA * tanY))) * 0.5 * winH);
+                    int x1 = (int) Math.round(((VEC_B.x / (dB * tanX)) + 1.0) * 0.5 * winW);
+                    int y1 = (int) Math.round((1.0 - (VEC_B.y / (dB * tanY))) * 0.5 * winH);
+
+                    if ((x0 < 0 && x1 < 0) || (x0 >= winW && x1 >= winW) ||
+                        (y0 < 0 && y1 < 0) || (y0 >= winH && y1 >= winH)) {
+                        continue;
+                    }
+
+                    drawLineClipped(ctx, x0, y0, x1, y1, outCol, winW, winH);
+                }
             }
 
-            // Clean tracer to box center
+            // 3. Clean tracer to exact shape center
             if (tracers) {
-                int tx = (x1 + x2) / 2;
-                int ty = (y1 + y2) / 2;
-                int tCol = rgb | (lineAlpha != 0 ? lineAlpha : 0x88000000);
-                drawLine(ctx, centerX, centerY, tx, ty, tCol);
+                float mx = (float) ((tb.minX + tb.maxX) * 0.5 - camPos.x);
+                float my = (float) ((tb.minY + tb.maxY) * 0.5 - camPos.y);
+                float mz = (float) ((tb.minZ + tb.maxZ) * 0.5 - camPos.z);
+                VEC_A.set(mx, my, mz);
+                INV_ROT.transform(VEC_A);
+
+                if (VEC_A.z < -0.25f) {
+                    double depth = -VEC_A.z;
+                    int tx = (int) Math.round(((VEC_A.x / (depth * tanX)) + 1.0) * 0.5 * winW);
+                    int ty = (int) Math.round((1.0 - (VEC_A.y / (depth * tanY))) * 0.5 * winH);
+                    int tCol = rgb | (lineAlpha != 0 ? lineAlpha : 0x88000000);
+                    drawLineClipped(ctx, centerX, centerY, tx, ty, tCol, winW, winH);
+                }
             }
         }
     }
 
-    private static void drawLine(DrawContext ctx, int x0, int y0, int x1, int y1, int color) {
+    private static void drawLineClipped(DrawContext ctx, int x0, int y0, int x1, int y1, int color, int winW, int winH) {
+        // Clamp extreme off-screen endpoints to prevent long iteration loops
+        if (Math.abs(x0) > 4000 || Math.abs(y0) > 4000 || Math.abs(x1) > 4000 || Math.abs(y1) > 4000) return;
+
         int dx = Math.abs(x1 - x0);
         int dy = Math.abs(y1 - y0);
         int sx = x0 < x1 ? 1 : -1;
@@ -367,7 +440,9 @@ public final class WorldEsp {
         int err = dx - dy;
 
         while (true) {
-            ctx.fill(x0, y0, x0 + 1, y0 + 1, color);
+            if (x0 >= 0 && x0 < winW && y0 >= 0 && y0 < winH) {
+                ctx.fill(x0, y0, x0 + 1, y0 + 1, color);
+            }
             if (x0 == x1 && y0 == y1) break;
             int e2 = err << 1;
             if (e2 > -dy) { err -= dy; x0 += sx; }
