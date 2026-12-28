@@ -39,6 +39,8 @@ public final class WorldEsp {
         final BlockPos pos;
         final Block block;
         final int color;
+        double minX, minY, minZ, maxX, maxY, maxZ;
+        boolean boundsReady;
 
         TrackedBlock(BlockPos pos, Block block, int color) {
             this.pos = pos;
@@ -47,23 +49,23 @@ public final class WorldEsp {
         }
     }
 
-    private static final float NEAR_PLANE = 0.1f;
+    private static final float NEAR_PLANE = 0.12f;
 
     private static final Map<Long, List<TrackedBlock>> CHUNK_CACHE = new HashMap<>();
     private static final Set<Long> DIRTY_CHUNKS = new HashSet<>();
     private static final Set<Block> ACTIVE_BLOCKS = new HashSet<>();
+    private static final List<TrackedBlock> STORAGE_CACHE = new ArrayList<>();
     private static String lastBlockSig = "";
     private static int tickCounter = 0;
 
     private static final Vector3f TEMP_VEC = new Vector3f();
+    private static final Vector3f CAM_FWD = new Vector3f();
     private static final Quaternionf INV_ROT = new Quaternionf();
 
-    // Camera-space 3D corners of the current sub-box
     private static final float[] CAM_X = new float[8];
     private static final float[] CAM_Y = new float[8];
     private static final float[] CAM_Z = new float[8];
 
-    // Reusable buffers for near-plane polygon clipping (max 8 vertices after clipping a quad)
     private static final float[] POLY_IN_X = new float[8];
     private static final float[] POLY_IN_Y = new float[8];
     private static final float[] POLY_IN_Z = new float[8];
@@ -74,18 +76,18 @@ public final class WorldEsp {
     private static final float[] SCR_Y = new float[8];
 
     private static final int[][] BOX_EDGES = {
-        {0, 1}, {1, 2}, {2, 3}, {3, 0}, // bottom
-        {4, 5}, {5, 6}, {6, 7}, {7, 4}, // top
-        {0, 4}, {1, 5}, {2, 6}, {3, 7}  // pillars
+        {0, 1}, {1, 2}, {2, 3}, {3, 0},
+        {4, 5}, {5, 6}, {6, 7}, {7, 4},
+        {0, 4}, {1, 5}, {2, 6}, {3, 7}
     };
 
     private static final int[][] BOX_FACES = {
-        {0, 1, 2, 3}, // bottom
-        {4, 5, 6, 7}, // top
-        {0, 1, 5, 4}, // north
-        {2, 3, 7, 6}, // south
-        {1, 2, 6, 5}, // east
-        {3, 0, 4, 7}  // west
+        {0, 1, 2, 3},
+        {4, 5, 6, 7},
+        {0, 1, 5, 4},
+        {2, 3, 7, 6},
+        {1, 2, 6, 5},
+        {3, 0, 4, 7}
     };
 
     private WorldEsp() {}
@@ -93,6 +95,7 @@ public final class WorldEsp {
     public static void markAllDirty() {
         CHUNK_CACHE.clear();
         DIRTY_CHUNKS.clear();
+        STORAGE_CACHE.clear();
         lastBlockSig = "";
     }
 
@@ -121,8 +124,52 @@ public final class WorldEsp {
         if (client.world == null || client.player == null) {
             CHUNK_CACHE.clear();
             DIRTY_CHUNKS.clear();
+            STORAGE_CACHE.clear();
             return;
         }
+
+        tickCounter++;
+        int pChunkX = client.player.getBlockX() >> 4;
+        int pChunkZ = client.player.getBlockZ() >> 4;
+
+        // Refresh Storage ESP cache every 10 ticks instead of scanning all chunks every render frame
+        if (DominatorConfig.storageEspEnabled) {
+            if (tickCounter % 10 == 0 || STORAGE_CACHE.isEmpty()) {
+                STORAGE_CACHE.clear();
+                double maxRangeSq = DominatorConfig.storageEspRange * DominatorConfig.storageEspRange;
+                int cRad = Math.max(2, (int) Math.ceil(DominatorConfig.storageEspRange / 16.0));
+                Vec3d pPos = client.player.getEntityPos();
+
+                for (int dx = -cRad; dx <= cRad; dx++) {
+                    for (int dz = -cRad; dz <= cRad; dz++) {
+                        WorldChunk chunk = client.world.getChunkManager().getWorldChunk(pChunkX + dx, pChunkZ + dz);
+                        if (chunk == null) continue;
+
+                        for (BlockEntity be : chunk.getBlockEntities().values()) {
+                            if (be.isRemoved()) continue;
+                            int col = colorForStorage(be);
+                            if (col == 0) continue;
+
+                            BlockPos bp = be.getPos();
+                            if (bp.getSquaredDistance(pPos) > maxRangeSq) continue;
+
+                            BlockState state = client.world.getBlockState(bp);
+                            if (state.isAir()) continue;
+
+                            TrackedBlock tb = new TrackedBlock(bp, state.getBlock(), col);
+                            cacheBounds(client.world, tb, state);
+                            STORAGE_CACHE.add(tb);
+                            if (STORAGE_CACHE.size() >= 600) break;
+                        }
+                        if (STORAGE_CACHE.size() >= 600) break;
+                    }
+                    if (STORAGE_CACHE.size() >= 600) break;
+                }
+            }
+        } else if (!STORAGE_CACHE.isEmpty()) {
+            STORAGE_CACHE.clear();
+        }
+
         if (!DominatorConfig.blockEspEnabled) return;
 
         syncActiveBlocks();
@@ -131,9 +178,6 @@ public final class WorldEsp {
             return;
         }
 
-        tickCounter++;
-        int pChunkX = client.player.getBlockX() >> 4;
-        int pChunkZ = client.player.getBlockZ() >> 4;
         int chunkRadius = Math.max(2, (int) Math.ceil(DominatorConfig.blockEspRange / 16.0));
 
         if (tickCounter % 10 == 0) {
@@ -172,6 +216,18 @@ public final class WorldEsp {
         }
     }
 
+    private static void cacheBounds(ClientWorld world, TrackedBlock tb, BlockState state) {
+        VoxelShape shape = state.getOutlineShape(world, tb.pos);
+        Box b = shape.isEmpty() ? new Box(0, 0, 0, 1, 1, 1) : shape.getBoundingBox();
+        tb.minX = tb.pos.getX() + b.minX;
+        tb.minY = tb.pos.getY() + b.minY;
+        tb.minZ = tb.pos.getZ() + b.minZ;
+        tb.maxX = tb.pos.getX() + b.maxX;
+        tb.maxY = tb.pos.getY() + b.maxY;
+        tb.maxZ = tb.pos.getZ() + b.maxZ;
+        tb.boundsReady = true;
+    }
+
     private static List<TrackedBlock> scanChunkForBlocks(ClientWorld world, WorldChunk chunk) {
         List<TrackedBlock> list = new ArrayList<>();
         int cx = chunk.getPos().x;
@@ -192,7 +248,9 @@ public final class WorldEsp {
                         Block b = st.getBlock();
                         if (ACTIVE_BLOCKS.contains(b)) {
                             BlockPos pos = new BlockPos((cx << 4) + x, baseY + sy, (cz << 4) + z);
-                            list.add(new TrackedBlock(pos, b, colorForBlock(b)));
+                            TrackedBlock tb = new TrackedBlock(pos, b, colorForBlock(b));
+                            cacheBounds(world, tb, st);
+                            list.add(tb);
                             if (list.size() >= 400) return list;
                         }
                     }
@@ -226,6 +284,11 @@ public final class WorldEsp {
         return 0;
     }
 
+    private static int alphaFromFrac(double frac) {
+        int a = (int) Math.round(Math.max(0.0, Math.min(1.0, frac)) * 255.0);
+        return a << 24;
+    }
+
     public static void renderHud(DrawContext ctx, float tickDelta) {
         if (!DominatorConfig.storageEspEnabled && !DominatorConfig.blockEspEnabled) return;
         MinecraftClient client = MinecraftClient.getInstance();
@@ -234,6 +297,8 @@ public final class WorldEsp {
         Camera camera = client.gameRenderer.getCamera();
         Vec3d camPos = camera.getCameraPos();
         INV_ROT.set(camera.getRotation()).conjugate();
+        CAM_FWD.set(0.0f, 0.0f, -1.0f);
+        camera.getRotation().transform(CAM_FWD);
 
         int winW = client.getWindow().getScaledWidth();
         int winH = client.getWindow().getScaledHeight();
@@ -243,91 +308,83 @@ public final class WorldEsp {
         float fov = client.gameRenderer.getFov(camera, tickDelta, true);
         double tanHalfFov = Math.tan(Math.toRadians(fov * 0.5));
         double aspect = (double) winW / Math.max(1.0, (double) winH);
+        double tanHalfFovX = tanHalfFov * aspect;
 
-        // 1. Render Storage ESP
-        if (DominatorConfig.storageEspEnabled) {
-            double maxRangeSq = DominatorConfig.storageEspRange * DominatorConfig.storageEspRange;
-            int pChunkX = client.player.getBlockX() >> 4;
-            int pChunkZ = client.player.getBlockZ() >> 4;
-            int cRad = Math.max(2, (int) Math.ceil(DominatorConfig.storageEspRange / 16.0));
+        // 1. Render Storage ESP from tick cache
+        if (DominatorConfig.storageEspEnabled && !STORAGE_CACHE.isEmpty()) {
+            int fillAlpha = alphaFromFrac(DominatorConfig.storageFillOpacity);
+            int outlineAlpha = alphaFromFrac(DominatorConfig.storageOutlineOpacity);
+            boolean drawTracers = DominatorConfig.storageTracers;
 
-            for (int dx = -cRad; dx <= cRad; dx++) {
-                for (int dz = -cRad; dz <= cRad; dz++) {
-                    WorldChunk chunk = client.world.getChunkManager().getWorldChunk(pChunkX + dx, pChunkZ + dz);
-                    if (chunk == null) continue;
-
-                    for (BlockEntity be : chunk.getBlockEntities().values()) {
-                        if (be.isRemoved()) continue;
-                        int col = colorForStorage(be);
-                        if (col == 0) continue;
-
-                        BlockPos bp = be.getPos();
-                        if (bp.getSquaredDistance(camPos) > maxRangeSq) continue;
-
-                        BlockState state = client.world.getBlockState(bp);
-                        if (state.isAir()) continue;
-
-                        renderVoxelShapeAndTracer(ctx, client.world, bp, state, col, DominatorConfig.storageTracers,
-                                camPos, tanHalfFov, aspect, winW, winH, centerX, centerY);
-                    }
-                }
-            }
-        }
-
-        // 2. Render Custom Block ESP
-        if (DominatorConfig.blockEspEnabled && !CHUNK_CACHE.isEmpty()) {
-            double maxRangeSq = DominatorConfig.blockEspRange * DominatorConfig.blockEspRange;
-            for (List<TrackedBlock> list : CHUNK_CACHE.values()) {
-                Iterator<TrackedBlock> it = list.iterator();
+            if (fillAlpha != 0 || outlineAlpha != 0 || drawTracers) {
+                double maxRangeSq = DominatorConfig.storageEspRange * DominatorConfig.storageEspRange;
+                Iterator<TrackedBlock> it = STORAGE_CACHE.iterator();
                 while (it.hasNext()) {
                     TrackedBlock tb = it.next();
-                    BlockPos bp = tb.pos;
-
-                    BlockState liveState = client.world.getBlockState(bp);
+                    BlockState liveState = client.world.getBlockState(tb.pos);
                     if (liveState.getBlock() != tb.block) {
                         it.remove();
                         continue;
                     }
+                    if (tb.pos.getSquaredDistance(camPos) > maxRangeSq) continue;
+                    if (!tb.boundsReady) cacheBounds(client.world, tb, liveState);
 
-                    if (bp.getSquaredDistance(camPos) > maxRangeSq) continue;
+                    renderBoxAndTracer(ctx, tb, fillAlpha, outlineAlpha, drawTracers,
+                            camPos, tanHalfFovX, tanHalfFov, winW, winH, centerX, centerY);
+                }
+            }
+        }
 
-                    renderVoxelShapeAndTracer(ctx, client.world, bp, liveState, tb.color, DominatorConfig.blockTracers,
-                            camPos, tanHalfFov, aspect, winW, winH, centerX, centerY);
+        // 2. Render Custom Block ESP from tick cache
+        if (DominatorConfig.blockEspEnabled && !CHUNK_CACHE.isEmpty()) {
+            int fillAlpha = alphaFromFrac(DominatorConfig.blockFillOpacity);
+            int outlineAlpha = alphaFromFrac(DominatorConfig.blockOutlineOpacity);
+            boolean drawTracers = DominatorConfig.blockTracers;
+
+            if (fillAlpha != 0 || outlineAlpha != 0 || drawTracers) {
+                double maxRangeSq = DominatorConfig.blockEspRange * DominatorConfig.blockEspRange;
+                for (List<TrackedBlock> list : CHUNK_CACHE.values()) {
+                    Iterator<TrackedBlock> it = list.iterator();
+                    while (it.hasNext()) {
+                        TrackedBlock tb = it.next();
+                        BlockState liveState = client.world.getBlockState(tb.pos);
+                        if (liveState.getBlock() != tb.block) {
+                            it.remove();
+                            continue;
+                        }
+                        if (tb.pos.getSquaredDistance(camPos) > maxRangeSq) continue;
+                        if (!tb.boundsReady) cacheBounds(client.world, tb, liveState);
+
+                        renderBoxAndTracer(ctx, tb, fillAlpha, outlineAlpha, drawTracers,
+                                camPos, tanHalfFovX, tanHalfFov, winW, winH, centerX, centerY);
+                    }
                 }
             }
         }
     }
 
-    private static void renderVoxelShapeAndTracer(DrawContext ctx, ClientWorld world, BlockPos bp, BlockState state,
-                                                  int color, boolean tracer,
-                                                  Vec3d camPos, double tanHalfFov, double aspect,
-                                                  int winW, int winH, float centerX, float centerY) {
-        VoxelShape shape = state.getOutlineShape(world, bp);
-        List<Box> boxes = shape.isEmpty() ? List.of(new Box(0, 0, 0, 1, 1, 1)) : shape.getBoundingBoxes();
+    private static void renderBoxAndTracer(DrawContext ctx, TrackedBlock tb,
+                                           int fillAlpha, int outlineAlpha, boolean tracer,
+                                           Vec3d camPos, double tanHalfFovX, double tanHalfFovY,
+                                           int winW, int winH, float centerX, float centerY) {
+        double midX = (tb.minX + tb.maxX) * 0.5 - camPos.x;
+        double midY = (tb.minY + tb.maxY) * 0.5 - camPos.y;
+        double midZ = (tb.minZ + tb.maxZ) * 0.5 - camPos.z;
 
-        int fillCol = (color & 0x00FFFFFF) | 0x48000000;
-        int outlineCol = (color & 0x00FFFFFF) | 0xDD000000;
+        // Fast frustum plane check: skip box rendering if center is >1.5 blocks behind camera
+        double forwardDot = midX * CAM_FWD.x + midY * CAM_FWD.y + midZ * CAM_FWD.z;
+        boolean skipBox = (fillAlpha == 0 && outlineAlpha == 0) || forwardDot < -1.5;
 
-        double bx = bp.getX();
-        double by = bp.getY();
-        double bz = bp.getZ();
+        int rgb = tb.color & 0x00FFFFFF;
 
-        for (int bIdx = 0; bIdx < boxes.size(); bIdx++) {
-            Box box = boxes.get(bIdx);
-            double minX = bx + box.minX;
-            double minY = by + box.minY;
-            double minZ = bz + box.minZ;
-            double maxX = bx + box.maxX;
-            double maxY = by + box.maxY;
-            double maxZ = bz + box.maxZ;
-
+        if (!skipBox) {
             boolean anyInFront = false;
             for (int c = 0; c < 8; c++) {
-                double cx = (c == 1 || c == 2 || c == 5 || c == 6) ? maxX : minX;
-                double cy = (c >= 4) ? maxY : minY;
-                double cz = (c == 2 || c == 3 || c == 6 || c == 7) ? maxZ : minZ;
+                double cx = ((c == 1 || c == 2 || c == 5 || c == 6) ? tb.maxX : tb.minX) - camPos.x;
+                double cy = ((c >= 4) ? tb.maxY : tb.minY) - camPos.y;
+                double cz = ((c == 2 || c == 3 || c == 6 || c == 7) ? tb.maxZ : tb.minZ) - camPos.z;
 
-                TEMP_VEC.set((float) (cx - camPos.x), (float) (cy - camPos.y), (float) (cz - camPos.z));
+                TEMP_VEC.set((float) cx, (float) cy, (float) cz);
                 INV_ROT.transform(TEMP_VEC);
 
                 CAM_X[c] = TEMP_VEC.x;
@@ -338,102 +395,96 @@ public final class WorldEsp {
                 }
             }
 
-            // Entire sub-box is behind the near plane
-            if (!anyInFront) continue;
+            if (anyInFront) {
+                if (fillAlpha != 0) {
+                    int fillCol = rgb | fillAlpha;
+                    for (int[] face : BOX_FACES) {
+                        for (int i = 0; i < 4; i++) {
+                            int idx = face[i];
+                            POLY_IN_X[i] = CAM_X[idx];
+                            POLY_IN_Y[i] = CAM_Y[idx];
+                            POLY_IN_Z[i] = CAM_Z[idx];
+                        }
 
-            // Clip and fill each of the 6 faces against z <= -NEAR_PLANE
-            for (int[] face : BOX_FACES) {
-                for (int i = 0; i < 4; i++) {
-                    int idx = face[i];
-                    POLY_IN_X[i] = CAM_X[idx];
-                    POLY_IN_Y[i] = CAM_Y[idx];
-                    POLY_IN_Z[i] = CAM_Z[idx];
+                        int polyCount = clipPolygonNearPlane(4);
+                        if (polyCount < 3) continue;
+
+                        float minScrX = Float.POSITIVE_INFINITY, maxScrX = Float.NEGATIVE_INFINITY;
+                        float minScrY = Float.POSITIVE_INFINITY, maxScrY = Float.NEGATIVE_INFINITY;
+
+                        for (int i = 0; i < polyCount; i++) {
+                            double depth = -POLY_OUT_Z[i];
+                            double ndcX = POLY_OUT_X[i] / (depth * tanHalfFovX);
+                            double ndcY = POLY_OUT_Y[i] / (depth * tanHalfFovY);
+                            float sx = (float) ((ndcX + 1.0) * 0.5 * winW);
+                            float sy = (float) ((1.0 - ndcY) * 0.5 * winH);
+                            SCR_X[i] = sx;
+                            SCR_Y[i] = sy;
+                            if (sx < minScrX) minScrX = sx;
+                            if (sx > maxScrX) maxScrX = sx;
+                            if (sy < minScrY) minScrY = sy;
+                            if (sy > maxScrY) maxScrY = sy;
+                        }
+
+                        if (maxScrX < 0 || minScrX > winW || maxScrY < 0 || minScrY > winH) continue;
+
+                        for (int i = 1; i < polyCount - 1; i++) {
+                            fillTriangle2D(ctx,
+                                    SCR_X[0], SCR_Y[0],
+                                    SCR_X[i], SCR_Y[i],
+                                    SCR_X[i + 1], SCR_Y[i + 1],
+                                    fillCol, winW, winH);
+                        }
+                    }
                 }
 
-                int polyCount = clipPolygonNearPlane(4);
-                if (polyCount < 3) continue;
+                if (outlineAlpha != 0) {
+                    int outlineCol = rgb | outlineAlpha;
+                    for (int[] edge : BOX_EDGES) {
+                        int a = edge[0];
+                        int b = edge[1];
+                        float x0 = CAM_X[a], y0 = CAM_Y[a], z0 = CAM_Z[a];
+                        float x1 = CAM_X[b], y1 = CAM_Y[b], z1 = CAM_Z[b];
 
-                float minScrX = Float.POSITIVE_INFINITY, maxScrX = Float.NEGATIVE_INFINITY;
-                float minScrY = Float.POSITIVE_INFINITY, maxScrY = Float.NEGATIVE_INFINITY;
+                        boolean in0 = z0 <= -NEAR_PLANE;
+                        boolean in1 = z1 <= -NEAR_PLANE;
+                        if (!in0 && !in1) continue;
 
-                for (int i = 0; i < polyCount; i++) {
-                    double depth = -POLY_OUT_Z[i];
-                    double ndcX = POLY_OUT_X[i] / (depth * tanHalfFov * aspect);
-                    double ndcY = POLY_OUT_Y[i] / (depth * tanHalfFov);
-                    float sx = (float) ((ndcX + 1.0) * 0.5 * winW);
-                    float sy = (float) ((1.0 - ndcY) * 0.5 * winH);
-                    SCR_X[i] = sx;
-                    SCR_Y[i] = sy;
-                    if (sx < minScrX) minScrX = sx;
-                    if (sx > maxScrX) maxScrX = sx;
-                    if (sy < minScrY) minScrY = sy;
-                    if (sy > maxScrY) maxScrY = sy;
+                        if (!in0) {
+                            float t = (-NEAR_PLANE - z0) / (z1 - z0);
+                            x0 = x0 + t * (x1 - x0);
+                            y0 = y0 + t * (y1 - y0);
+                            z0 = -NEAR_PLANE;
+                        } else if (!in1) {
+                            float t = (-NEAR_PLANE - z1) / (z0 - z1);
+                            x1 = x1 + t * (x0 - x1);
+                            y1 = y1 + t * (y0 - y1);
+                            z1 = -NEAR_PLANE;
+                        }
+
+                        float sx0 = (float) (((x0 / (-z0 * tanHalfFovX)) + 1.0) * 0.5 * winW);
+                        float sy0 = (float) ((1.0 - (y0 / (-z0 * tanHalfFovY))) * 0.5 * winH);
+                        float sx1 = (float) (((x1 / (-z1 * tanHalfFovX)) + 1.0) * 0.5 * winW);
+                        float sy1 = (float) ((1.0 - (y1 / (-z1 * tanHalfFovY))) * 0.5 * winH);
+
+                        drawLine2DClipped(ctx, sx0, sy0, sx1, sy1, outlineCol, winW, winH);
+                    }
                 }
-
-                // Skip faces completely outside the screen bounds
-                if (maxScrX < 0 || minScrX > winW || maxScrY < 0 || minScrY > winH) continue;
-
-                // Triangulate clipped convex polygon as a fan from vertex 0
-                for (int i = 1; i < polyCount - 1; i++) {
-                    fillTriangle2D(ctx,
-                            SCR_X[0], SCR_Y[0],
-                            SCR_X[i], SCR_Y[i],
-                            SCR_X[i + 1], SCR_Y[i + 1],
-                            fillCol, winW, winH);
-                }
-            }
-
-            // Clip each of the 12 edges against z <= -NEAR_PLANE before projecting
-            for (int[] edge : BOX_EDGES) {
-                int a = edge[0];
-                int b = edge[1];
-                float x0 = CAM_X[a], y0 = CAM_Y[a], z0 = CAM_Z[a];
-                float x1 = CAM_X[b], y1 = CAM_Y[b], z1 = CAM_Z[b];
-
-                boolean in0 = z0 <= -NEAR_PLANE;
-                boolean in1 = z1 <= -NEAR_PLANE;
-                if (!in0 && !in1) continue;
-
-                if (!in0) {
-                    float t = (-NEAR_PLANE - z0) / (z1 - z0);
-                    x0 = x0 + t * (x1 - x0);
-                    y0 = y0 + t * (y1 - y0);
-                    z0 = -NEAR_PLANE;
-                } else if (!in1) {
-                    float t = (-NEAR_PLANE - z1) / (z0 - z1);
-                    x1 = x1 + t * (x0 - x1);
-                    y1 = y1 + t * (y0 - y1);
-                    z1 = -NEAR_PLANE;
-                }
-
-                float sx0 = (float) (((x0 / (-z0 * tanHalfFov * aspect)) + 1.0) * 0.5 * winW);
-                float sy0 = (float) ((1.0 - (y0 / (-z0 * tanHalfFov))) * 0.5 * winH);
-                float sx1 = (float) (((x1 / (-z1 * tanHalfFov * aspect)) + 1.0) * 0.5 * winW);
-                float sy1 = (float) ((1.0 - (y1 / (-z1 * tanHalfFov))) * 0.5 * winH);
-
-                drawLine2DClipped(ctx, sx0, sy0, sx1, sy1, outlineCol, winW, winH);
             }
         }
 
         if (tracer) {
-            Box centerBox = boxes.get(0);
-            double txWorld = bx + (centerBox.minX + centerBox.maxX) * 0.5;
-            double tyWorld = by + (centerBox.minY + centerBox.maxY) * 0.5;
-            double tzWorld = bz + (centerBox.minZ + centerBox.maxZ) * 0.5;
-
-            TEMP_VEC.set((float) (txWorld - camPos.x), (float) (tyWorld - camPos.y), (float) (tzWorld - camPos.z));
+            TEMP_VEC.set((float) midX, (float) midY, (float) midZ);
             INV_ROT.transform(TEMP_VEC);
 
             float tx, ty;
             if (TEMP_VEC.z < -NEAR_PLANE) {
                 double depth = -TEMP_VEC.z;
-                double ndcX = TEMP_VEC.x / (depth * tanHalfFov * aspect);
-                double ndcY = TEMP_VEC.y / (depth * tanHalfFov);
+                double ndcX = TEMP_VEC.x / (depth * tanHalfFovX);
+                double ndcY = TEMP_VEC.y / (depth * tanHalfFovY);
                 tx = (float) ((ndcX + 1.0) * 0.5 * winW);
                 ty = (float) ((1.0 - ndcY) * 0.5 * winH);
             } else {
-                // Smoothly project points at or behind the camera onto a large screen-space circle
-                // with matching screen-Y orientation (positive camera Y = up = negative screen Y)
                 float len2D = (float) Math.hypot(TEMP_VEC.x, TEMP_VEC.y);
                 float radius = Math.max(winW, winH) * 1.5f;
                 if (len2D > 1e-4f) {
@@ -445,14 +496,11 @@ public final class WorldEsp {
                 }
             }
 
-            int tracerCol = (color & 0x00FFFFFF) | 0x88000000;
-            drawLine2DClipped(ctx, centerX, centerY, tx, ty, tracerCol, winW, winH);
+            int tracerAlpha = outlineAlpha != 0 ? outlineAlpha : 0x88000000;
+            drawLine2DClipped(ctx, centerX, centerY, tx, ty, rgb | tracerAlpha, winW, winH);
         }
     }
 
-    /**
-     * Sutherland-Hodgman clip of POLY_IN (length n) against z <= -NEAR_PLANE into POLY_OUT.
-     */
     private static int clipPolygonNearPlane(int n) {
         int outCount = 0;
         for (int i = 0; i < n; i++) {
@@ -575,17 +623,84 @@ public final class WorldEsp {
             }
         }
 
-        float dx = x1 - x0;
-        float dy = y1 - y0;
-        float len = (float) Math.hypot(dx, dy);
-        if (len < 0.5f) return;
+        int ix0 = Math.max(0, Math.min(winW - 1, Math.round(x0)));
+        int iy0 = Math.max(0, Math.min(winH - 1, Math.round(y0)));
+        int ix1 = Math.max(0, Math.min(winW - 1, Math.round(x1)));
+        int iy1 = Math.max(0, Math.min(winH - 1, Math.round(y1)));
 
-        float angle = (float) Math.atan2(dy, dx);
-        var matrices = ctx.getMatrices();
-        matrices.pushMatrix();
-        matrices.translate(x0, y0);
-        matrices.rotate(angle);
-        ctx.fill(0, 0, (int) Math.ceil(len), 1, color);
-        matrices.popMatrix();
+        int dx = Math.abs(ix1 - ix0);
+        int dy = Math.abs(iy1 - iy0);
+        if (dx == 0 && dy == 0) return;
+
+        // Axis-aligned fast paths (1 single fill call)
+        if (dy == 0) {
+            ctx.fill(Math.min(ix0, ix1), iy0, Math.max(ix0, ix1) + 1, iy0 + 1, color);
+            return;
+        }
+        if (dx == 0) {
+            ctx.fill(ix0, Math.min(iy0, iy1), ix0 + 1, Math.max(iy0, iy1) + 1, color);
+            return;
+        }
+
+        // Crisp span-batched Bresenham line (avoids rotated matrix subpixel artifacts)
+        int sx = ix0 < ix1 ? 1 : -1;
+        int sy = iy0 < iy1 ? 1 : -1;
+        int err = dx - dy;
+
+        if (dx >= dy) {
+            int runStartX = ix0;
+            int runY = iy0;
+            while (true) {
+                if (ix0 == ix1 && iy0 == iy1) {
+                    ctx.fill(Math.min(runStartX, ix0), runY, Math.max(runStartX, ix0) + 1, runY + 1, color);
+                    break;
+                }
+                int e2 = err << 1;
+                int nextX = ix0;
+                int nextY = iy0;
+                if (e2 > -dy) {
+                    err -= dy;
+                    nextX += sx;
+                }
+                if (e2 < dx) {
+                    err += dx;
+                    nextY += sy;
+                }
+                if (nextY != runY) {
+                    ctx.fill(Math.min(runStartX, ix0), runY, Math.max(runStartX, ix0) + 1, runY + 1, color);
+                    runStartX = nextX;
+                    runY = nextY;
+                }
+                ix0 = nextX;
+                iy0 = nextY;
+            }
+        } else {
+            int runX = ix0;
+            int runStartY = iy0;
+            while (true) {
+                if (ix0 == ix1 && iy0 == iy1) {
+                    ctx.fill(runX, Math.min(runStartY, iy0), runX + 1, Math.max(runStartY, iy0) + 1, color);
+                    break;
+                }
+                int e2 = err << 1;
+                int nextX = ix0;
+                int nextY = iy0;
+                if (e2 > -dy) {
+                    err -= dy;
+                    nextX += sx;
+                }
+                if (e2 < dx) {
+                    err += dx;
+                    nextY += sy;
+                }
+                if (nextX != runX) {
+                    ctx.fill(runX, Math.min(runStartY, iy0), runX + 1, Math.max(runStartY, iy0) + 1, color);
+                    runX = nextX;
+                    runStartY = nextY;
+                }
+                ix0 = nextX;
+                iy0 = nextY;
+            }
+        }
     }
 }
