@@ -8,7 +8,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.blaze3d.platform.DepthTestFunction;
 
 import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderContext;
 import net.minecraft.block.Block;
@@ -22,8 +23,12 @@ import net.minecraft.block.entity.FurnaceBlockEntity;
 import net.minecraft.block.entity.HopperBlockEntity;
 import net.minecraft.block.entity.ShulkerBoxBlockEntity;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gl.RenderPipelines;
 import net.minecraft.client.render.Camera;
+import net.minecraft.client.render.LayeringTransform;
+import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.RenderLayers;
+import net.minecraft.client.render.RenderSetup;
 import net.minecraft.client.render.VertexConsumer;
 import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.render.VertexRendering;
@@ -58,6 +63,40 @@ public final class WorldEsp {
             this.color = color;
         }
     }
+
+    // Custom X-Ray RenderLayers (DepthTestFunction.NO_DEPTH_TEST) for Minecraft 1.21.11
+    private static final RenderPipeline ESP_FILL_PIPELINE = RenderPipelines.register(
+        RenderPipeline.builder(RenderPipelines.DEBUG_FILLED_BOX_SNIPPET)
+            .withLocation(Identifier.of("dominator", "pipeline/esp_fill"))
+            .withDepthTestFunction(DepthTestFunction.NO_DEPTH_TEST)
+            .withDepthWrite(false)
+            .withCull(false)
+            .build()
+    );
+
+    private static final RenderPipeline ESP_LINES_PIPELINE = RenderPipelines.register(
+        RenderPipeline.builder(RenderPipelines.RENDERTYPE_LINES_SNIPPET)
+            .withLocation(Identifier.of("dominator", "pipeline/esp_lines"))
+            .withDepthTestFunction(DepthTestFunction.NO_DEPTH_TEST)
+            .withDepthWrite(false)
+            .build()
+    );
+
+    private static final RenderLayer ESP_FILL_LAYER = RenderLayers.of(
+        "dominator_esp_fill",
+        RenderSetup.builder(ESP_FILL_PIPELINE)
+            .layeringTransform(LayeringTransform.VIEW_OFFSET_Z_LAYERING)
+            .translucent()
+            .build()
+    );
+
+    private static final RenderLayer ESP_LINES_LAYER = RenderLayers.of(
+        "dominator_esp_lines",
+        RenderSetup.builder(ESP_LINES_PIPELINE)
+            .layeringTransform(LayeringTransform.VIEW_OFFSET_Z_LAYERING)
+            .translucent()
+            .build()
+    );
 
     private static final Map<Long, List<TrackedBlock>> CHUNK_CACHE = new HashMap<>();
     private static final Set<Long> DIRTY_CHUNKS = new HashSet<>();
@@ -276,10 +315,8 @@ public final class WorldEsp {
         float startY = LOOK_VEC.y * 0.25f;
         float startZ = LOOK_VEC.z * 0.25f;
 
-        RenderSystem.disableDepthTest();
-
-        VertexConsumer fillConsumer = consumers.getBuffer(RenderLayers.debugFilledBox());
-        VertexConsumer lineConsumer = consumers.getBuffer(RenderLayers.lines());
+        VertexConsumer fillConsumer = consumers.getBuffer(ESP_FILL_LAYER);
+        VertexConsumer lineConsumer = consumers.getBuffer(ESP_LINES_LAYER);
 
         if (DominatorConfig.storageEspEnabled && !STORAGE_CACHE.isEmpty()) {
             float fillA = clampAlpha(DominatorConfig.storageFillOpacity);
@@ -300,9 +337,9 @@ public final class WorldEsp {
         }
 
         if (consumers instanceof VertexConsumerProvider.Immediate immediate) {
-            immediate.draw();
+            immediate.draw(ESP_FILL_LAYER);
+            immediate.draw(ESP_LINES_LAYER);
         }
-        RenderSystem.enableDepthTest();
     }
 
     private static void renderList3D(MatrixStack matrices, VertexConsumer fillConsumer, VertexConsumer lineConsumer,
