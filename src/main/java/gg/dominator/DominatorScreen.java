@@ -20,6 +20,7 @@ public final class DominatorScreen extends Screen {
     private static final String[] TABS = { "MODULES", "BLOCKS", "PLAYERS", "STASHES", "DEEPSLATE", "LOGS" };
 
     private static final String[] K_MOD = {
+        "perfBoostEnabled",
         "pvpEnabled", "pvpEnabled", "pvpEnabled", "pvpEnabled",
         "humanizerEnabled", "humanizerEnabled", "humanizerEnabled", "humanizerEnabled",
         "detectorEnabled",
@@ -31,6 +32,7 @@ public final class DominatorScreen extends Screen {
         "deepslateEnabled", "deepslateEnabled", "deepslateEnabled"
     };
     private static final String[] K_FIELD = {
+        "unfocusedFpsLimit",
         "pvpRange", "pvpSmoothDeg", "pvpOnTargetRad", "pvpSprintReset",
         "reactionMsMax", "jitterRad", "pauseChance", "swingJitter",
         "detectRadius",
@@ -42,6 +44,7 @@ public final class DominatorScreen extends Screen {
         "dsMinScore", "dsHideBelowY", "dsEntityLeaks"
     };
     private static final String[] K_LABEL = {
+        "Unfocused FPS cap",
         "Attack range", "Turn speed", "Aim tolerance", "Sprint reset",
         "Reaction delay max", "Aim wobble", "Pause chance", "Swing jitter",
         "Detect radius",
@@ -52,9 +55,9 @@ public final class DominatorScreen extends Screen {
         "Min stash score",
         "Min score", "Hide line Y", "Underground entities"
     };
-    private static final double[] K_MIN = { 2.5, 6, 0.02, 0, 100, 0, 0.0, 0, 32, 0.0, 0.0, 0, 0, 16, 0.40, 16, 0.0, 0.0, 0, 16, 0.0, 0.0, 0, 5, 5, -64, 0 };
-    private static final double[] K_MAX = { 4.0, 90, 0.30, 1, 600, 0.08, 0.50, 0.30, 512, 1.0, 1.0, 1, 1, 128, 2.00, 256, 1.0, 1.0, 1, 160, 1.0, 1.0, 1, 60, 60, 32, 1 };
-    private static final boolean[] K_BOOL = { false, false, false, true, false, false, false, false, false, false, false, true, true, false, false, false, false, false, true, false, false, false, true, false, false, false, true };
+    private static final double[] K_MIN = { 0, 2.5, 6, 0.02, 0, 100, 0, 0.0, 0, 32, 0.0, 0.0, 0, 0, 16, 0.40, 16, 0.0, 0.0, 0, 16, 0.0, 0.0, 0, 5, 5, -64, 0 };
+    private static final double[] K_MAX = { 1, 4.0, 90, 0.30, 1, 600, 0.08, 0.50, 0.30, 512, 1.0, 1.0, 1, 1, 128, 2.00, 256, 1.0, 1.0, 1, 160, 1.0, 1.0, 1, 60, 60, 32, 1 };
+    private static final boolean[] K_BOOL = { true, false, false, false, true, false, false, false, false, false, false, false, true, true, false, false, false, false, false, true, false, false, false, true, false, false, false, true };
 
     private final Map<String, int[]> rects = new HashMap<>();
     private int tab = 0;
