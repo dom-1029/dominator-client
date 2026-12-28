@@ -49,7 +49,9 @@ public final class WorldEsp {
         }
     }
 
-    private static final float NEAR_PLANE = 0.12f;
+    // Safe near-plane distance prevents extreme 1/z coordinate blow-up on peripheral boxes
+    private static final float NEAR_PLANE = 0.45f;
+    private static final float MAX_PROJ_COORD = 6000.0f;
 
     private static final Map<Long, List<TrackedBlock>> CHUNK_CACHE = new HashMap<>();
     private static final Set<Long> DIRTY_CHUNKS = new HashSet<>();
@@ -132,7 +134,6 @@ public final class WorldEsp {
         int pChunkX = client.player.getBlockX() >> 4;
         int pChunkZ = client.player.getBlockZ() >> 4;
 
-        // Refresh Storage ESP cache every 10 ticks instead of scanning all chunks every render frame
         if (DominatorConfig.storageEspEnabled) {
             if (tickCounter % 10 == 0 || STORAGE_CACHE.isEmpty()) {
                 STORAGE_CACHE.clear();
@@ -291,6 +292,8 @@ public final class WorldEsp {
 
     public static void renderHud(DrawContext ctx, float tickDelta) {
         if (!DominatorConfig.storageEspEnabled && !DominatorConfig.blockEspEnabled) return;
+        if (STORAGE_CACHE.isEmpty() && CHUNK_CACHE.isEmpty()) return;
+
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.world == null || client.player == null || client.options.hudHidden) return;
 
@@ -302,15 +305,15 @@ public final class WorldEsp {
 
         int winW = client.getWindow().getScaledWidth();
         int winH = client.getWindow().getScaledHeight();
+        if (winW <= 0 || winH <= 0) return;
+
         float centerX = winW * 0.5f;
         float centerY = winH * 0.5f;
 
         float fov = client.gameRenderer.getFov(camera, tickDelta, true);
-        double tanHalfFov = Math.tan(Math.toRadians(fov * 0.5));
-        double aspect = (double) winW / Math.max(1.0, (double) winH);
-        double tanHalfFovX = tanHalfFov * aspect;
+        double tanHalfFovY = Math.tan(Math.toRadians(fov * 0.5));
+        double tanHalfFovX = tanHalfFovY * ((double) winW / (double) winH);
 
-        // 1. Render Storage ESP from tick cache
         if (DominatorConfig.storageEspEnabled && !STORAGE_CACHE.isEmpty()) {
             int fillAlpha = alphaFromFrac(DominatorConfig.storageFillOpacity);
             int outlineAlpha = alphaFromFrac(DominatorConfig.storageOutlineOpacity);
@@ -330,12 +333,11 @@ public final class WorldEsp {
                     if (!tb.boundsReady) cacheBounds(client.world, tb, liveState);
 
                     renderBoxAndTracer(ctx, tb, fillAlpha, outlineAlpha, drawTracers,
-                            camPos, tanHalfFovX, tanHalfFov, winW, winH, centerX, centerY);
+                            camPos, tanHalfFovX, tanHalfFovY, winW, winH, centerX, centerY);
                 }
             }
         }
 
-        // 2. Render Custom Block ESP from tick cache
         if (DominatorConfig.blockEspEnabled && !CHUNK_CACHE.isEmpty()) {
             int fillAlpha = alphaFromFrac(DominatorConfig.blockFillOpacity);
             int outlineAlpha = alphaFromFrac(DominatorConfig.blockOutlineOpacity);
@@ -344,6 +346,7 @@ public final class WorldEsp {
             if (fillAlpha != 0 || outlineAlpha != 0 || drawTracers) {
                 double maxRangeSq = DominatorConfig.blockEspRange * DominatorConfig.blockEspRange;
                 for (List<TrackedBlock> list : CHUNK_CACHE.values()) {
+                    if (list.isEmpty()) continue;
                     Iterator<TrackedBlock> it = list.iterator();
                     while (it.hasNext()) {
                         TrackedBlock tb = it.next();
@@ -356,7 +359,7 @@ public final class WorldEsp {
                         if (!tb.boundsReady) cacheBounds(client.world, tb, liveState);
 
                         renderBoxAndTracer(ctx, tb, fillAlpha, outlineAlpha, drawTracers,
-                                camPos, tanHalfFovX, tanHalfFov, winW, winH, centerX, centerY);
+                                camPos, tanHalfFovX, tanHalfFovY, winW, winH, centerX, centerY);
                     }
                 }
             }
@@ -367,22 +370,26 @@ public final class WorldEsp {
                                            int fillAlpha, int outlineAlpha, boolean tracer,
                                            Vec3d camPos, double tanHalfFovX, double tanHalfFovY,
                                            int winW, int winH, float centerX, float centerY) {
-        double midX = (tb.minX + tb.maxX) * 0.5 - camPos.x;
-        double midY = (tb.minY + tb.maxY) * 0.5 - camPos.y;
-        double midZ = (tb.minZ + tb.maxZ) * 0.5 - camPos.z;
+        double relMinX = tb.minX - camPos.x;
+        double relMinY = tb.minY - camPos.y;
+        double relMinZ = tb.minZ - camPos.z;
+        double relMaxX = tb.maxX - camPos.x;
+        double relMaxY = tb.maxY - camPos.y;
+        double relMaxZ = tb.maxZ - camPos.z;
 
-        // Fast frustum plane check: skip box rendering if center is >1.5 blocks behind camera
-        double forwardDot = midX * CAM_FWD.x + midY * CAM_FWD.y + midZ * CAM_FWD.z;
-        boolean skipBox = (fillAlpha == 0 && outlineAlpha == 0) || forwardDot < -1.5;
+        double midX = (relMinX + relMaxX) * 0.5;
+        double midY = (relMinY + relMaxY) * 0.5;
+        double midZ = (relMinZ + relMaxZ) * 0.5;
 
         int rgb = tb.color & 0x00FFFFFF;
+        double forwardDot = midX * CAM_FWD.x + midY * CAM_FWD.y + midZ * CAM_FWD.z;
 
-        if (!skipBox) {
+        if ((fillAlpha != 0 || outlineAlpha != 0) && forwardDot > 0.25) {
             boolean anyInFront = false;
             for (int c = 0; c < 8; c++) {
-                double cx = ((c == 1 || c == 2 || c == 5 || c == 6) ? tb.maxX : tb.minX) - camPos.x;
-                double cy = ((c >= 4) ? tb.maxY : tb.minY) - camPos.y;
-                double cz = ((c == 2 || c == 3 || c == 6 || c == 7) ? tb.maxZ : tb.minZ) - camPos.z;
+                double cx = (c == 1 || c == 2 || c == 5 || c == 6) ? relMaxX : relMinX;
+                double cy = (c >= 4) ? relMaxY : relMinY;
+                double cz = (c == 2 || c == 3 || c == 6 || c == 7) ? relMaxZ : relMinZ;
 
                 TEMP_VEC.set((float) cx, (float) cy, (float) cz);
                 INV_ROT.transform(TEMP_VEC);
@@ -411,13 +418,16 @@ public final class WorldEsp {
 
                         float minScrX = Float.POSITIVE_INFINITY, maxScrX = Float.NEGATIVE_INFINITY;
                         float minScrY = Float.POSITIVE_INFINITY, maxScrY = Float.NEGATIVE_INFINITY;
+                        boolean validPoly = true;
 
                         for (int i = 0; i < polyCount; i++) {
                             double depth = -POLY_OUT_Z[i];
-                            double ndcX = POLY_OUT_X[i] / (depth * tanHalfFovX);
-                            double ndcY = POLY_OUT_Y[i] / (depth * tanHalfFovY);
-                            float sx = (float) ((ndcX + 1.0) * 0.5 * winW);
-                            float sy = (float) ((1.0 - ndcY) * 0.5 * winH);
+                            float sx = (float) (((POLY_OUT_X[i] / (depth * tanHalfFovX)) + 1.0) * 0.5 * winW);
+                            float sy = (float) ((1.0 - (POLY_OUT_Y[i] / (depth * tanHalfFovY))) * 0.5 * winH);
+                            if (Math.abs(sx) > MAX_PROJ_COORD || Math.abs(sy) > MAX_PROJ_COORD) {
+                                validPoly = false;
+                                break;
+                            }
                             SCR_X[i] = sx;
                             SCR_Y[i] = sy;
                             if (sx < minScrX) minScrX = sx;
@@ -426,7 +436,7 @@ public final class WorldEsp {
                             if (sy > maxScrY) maxScrY = sy;
                         }
 
-                        if (maxScrX < 0 || minScrX > winW || maxScrY < 0 || minScrY > winH) continue;
+                        if (!validPoly || maxScrX < 0 || minScrX > winW || maxScrY < 0 || minScrY > winH) continue;
 
                         for (int i = 1; i < polyCount - 1; i++) {
                             fillTriangle2D(ctx,
@@ -452,13 +462,13 @@ public final class WorldEsp {
 
                         if (!in0) {
                             float t = (-NEAR_PLANE - z0) / (z1 - z0);
-                            x0 = x0 + t * (x1 - x0);
-                            y0 = y0 + t * (y1 - y0);
+                            x0 += t * (x1 - x0);
+                            y0 += t * (y1 - y0);
                             z0 = -NEAR_PLANE;
                         } else if (!in1) {
                             float t = (-NEAR_PLANE - z1) / (z0 - z1);
-                            x1 = x1 + t * (x0 - x1);
-                            y1 = y1 + t * (y0 - y1);
+                            x1 += t * (x0 - x1);
+                            y1 += t * (y0 - y1);
                             z1 = -NEAR_PLANE;
                         }
 
@@ -466,6 +476,11 @@ public final class WorldEsp {
                         float sy0 = (float) ((1.0 - (y0 / (-z0 * tanHalfFovY))) * 0.5 * winH);
                         float sx1 = (float) (((x1 / (-z1 * tanHalfFovX)) + 1.0) * 0.5 * winW);
                         float sy1 = (float) ((1.0 - (y1 / (-z1 * tanHalfFovY))) * 0.5 * winH);
+
+                        if (Math.abs(sx0) > MAX_PROJ_COORD || Math.abs(sy0) > MAX_PROJ_COORD
+                                || Math.abs(sx1) > MAX_PROJ_COORD || Math.abs(sy1) > MAX_PROJ_COORD) {
+                            continue;
+                        }
 
                         drawLine2DClipped(ctx, sx0, sy0, sx1, sy1, outlineCol, winW, winH);
                     }
@@ -477,27 +492,16 @@ public final class WorldEsp {
             TEMP_VEC.set((float) midX, (float) midY, (float) midZ);
             INV_ROT.transform(TEMP_VEC);
 
-            float tx, ty;
             if (TEMP_VEC.z < -NEAR_PLANE) {
                 double depth = -TEMP_VEC.z;
-                double ndcX = TEMP_VEC.x / (depth * tanHalfFovX);
-                double ndcY = TEMP_VEC.y / (depth * tanHalfFovY);
-                tx = (float) ((ndcX + 1.0) * 0.5 * winW);
-                ty = (float) ((1.0 - ndcY) * 0.5 * winH);
-            } else {
-                float len2D = (float) Math.hypot(TEMP_VEC.x, TEMP_VEC.y);
-                float radius = Math.max(winW, winH) * 1.5f;
-                if (len2D > 1e-4f) {
-                    tx = centerX + (TEMP_VEC.x / len2D) * radius;
-                    ty = centerY - (TEMP_VEC.y / len2D) * radius;
-                } else {
-                    tx = centerX;
-                    ty = centerY + radius;
+                float tx = (float) (((TEMP_VEC.x / (depth * tanHalfFovX)) + 1.0) * 0.5 * winW);
+                float ty = (float) ((1.0 - (TEMP_VEC.y / (depth * tanHalfFovY))) * 0.5 * winH);
+
+                if (Math.abs(tx) <= MAX_PROJ_COORD && Math.abs(ty) <= MAX_PROJ_COORD) {
+                    int tracerAlpha = outlineAlpha != 0 ? outlineAlpha : 0x88000000;
+                    drawLine2DClipped(ctx, centerX, centerY, tx, ty, rgb | tracerAlpha, winW, winH);
                 }
             }
-
-            int tracerAlpha = outlineAlpha != 0 ? outlineAlpha : 0x88000000;
-            drawLine2DClipped(ctx, centerX, centerY, tx, ty, rgb | tracerAlpha, winW, winH);
         }
     }
 
@@ -587,26 +591,31 @@ public final class WorldEsp {
 
         int code0 = outCode(x0, y0, winW, winH);
         int code1 = outCode(x1, y1, winW, winH);
+        int clipSteps = 0;
 
         while (true) {
             if ((code0 | code1) == 0) {
                 break;
-            } else if ((code0 & code1) != 0) {
+            } else if ((code0 & code1) != 0 || ++clipSteps > 8) {
                 return;
             } else {
                 int out = code0 != 0 ? code0 : code1;
                 float x = 0, y = 0;
 
                 if ((out & 8) != 0) {
+                    if (Math.abs(y1 - y0) < 1e-4f) return;
                     x = x0 + (x1 - x0) * (winH - y0) / (y1 - y0);
                     y = winH;
                 } else if ((out & 4) != 0) {
+                    if (Math.abs(y1 - y0) < 1e-4f) return;
                     x = x0 + (x1 - x0) * (0 - y0) / (y1 - y0);
                     y = 0;
                 } else if ((out & 2) != 0) {
+                    if (Math.abs(x1 - x0) < 1e-4f) return;
                     y = y0 + (y1 - y0) * (winW - x0) / (x1 - x0);
                     x = winW;
                 } else if ((out & 1) != 0) {
+                    if (Math.abs(x1 - x0) < 1e-4f) return;
                     y = y0 + (y1 - y0) * (0 - x0) / (x1 - x0);
                     x = 0;
                 }
@@ -632,7 +641,6 @@ public final class WorldEsp {
         int dy = Math.abs(iy1 - iy0);
         if (dx == 0 && dy == 0) return;
 
-        // Axis-aligned fast paths (1 single fill call)
         if (dy == 0) {
             ctx.fill(Math.min(ix0, ix1), iy0, Math.max(ix0, ix1) + 1, iy0 + 1, color);
             return;
@@ -642,15 +650,15 @@ public final class WorldEsp {
             return;
         }
 
-        // Crisp span-batched Bresenham line (avoids rotated matrix subpixel artifacts)
         int sx = ix0 < ix1 ? 1 : -1;
         int sy = iy0 < iy1 ? 1 : -1;
         int err = dx - dy;
+        int maxSteps = dx + dy + 2;
 
         if (dx >= dy) {
             int runStartX = ix0;
             int runY = iy0;
-            while (true) {
+            while (maxSteps-- > 0) {
                 if (ix0 == ix1 && iy0 == iy1) {
                     ctx.fill(Math.min(runStartX, ix0), runY, Math.max(runStartX, ix0) + 1, runY + 1, color);
                     break;
@@ -677,7 +685,7 @@ public final class WorldEsp {
         } else {
             int runX = ix0;
             int runStartY = iy0;
-            while (true) {
+            while (maxSteps-- > 0) {
                 if (ix0 == ix1 && iy0 == iy1) {
                     ctx.fill(runX, Math.min(runStartY, iy0), runX + 1, Math.max(runStartY, iy0) + 1, color);
                     break;
