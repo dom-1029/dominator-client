@@ -31,7 +31,6 @@ public final class Scan {
     }
 
     public static final List<Find> baseFinds = new ArrayList<>();
-    public static final List<Find> deepFinds = new ArrayList<>();
     public static int chunksScanned, chunksPreMasked, shadowHits, leakHits, paintFloods;
 
     // Store packed chunk coords instead of live WorldChunk refs so unloaded chunks are GC'd cleanly
@@ -44,18 +43,37 @@ public final class Scan {
         { "anvil", "2" }, { "player_head", "3" }
     };
 
+    // Player-crafted / unnatural underground blocks that indicate a player-modified chunk
+    // even after chests and shulkers have been removed (Glazed Player Bypass style)
+    private static final String[][] BYPASS_RULES = {
+        { "crafting_table", "4" }, { "furnace", "3" }, { "smoker", "3" }, { "blast_furnace", "3" },
+        { "smithing_table", "3" }, { "grindstone", "3" }, { "stonecutter", "3" }, { "loom", "3" },
+        { "cartography_table", "3" }, { "lectern", "3" }, { "composter", "2" }, { "_bed", "5" },
+        { "respawn_anchor", "5" }, { "lodestone", "5" }, { "conduit", "5" }, { "jukebox", "4" },
+        { "note_block", "3" }, { "bookshelf", "3" }, { "chiseled_bookshelf", "3" },
+        { "scaffolding", "3" }, { "ladder", "2" }, { "torch", "2" }, { "lantern", "2" },
+        { "sea_lantern", "3" }, { "glowstone", "2" }, { "shroomlight", "2" }, { "end_rod", "4" },
+        { "glass", "2" }, { "tinted_glass", "3" }, { "iron_bars", "2" }, { "chain", "2" },
+        { "cobblestone", "1" }, { "cobbled_deepslate", "1" }, { "stone_bricks", "2" },
+        { "deepslate_bricks", "2" }, { "deepslate_tiles", "2" }, { "polished_", "1" },
+        { "planks", "2" }, { "_slab", "1" }, { "_stairs", "1" }, { "_door", "3" },
+        { "_trapdoor", "2" }, { "_fence", "2" }, { "_wall", "1" }, { "carpet", "2" },
+        { "concrete", "2" }, { "terracotta", "2" }, { "wool", "2" }, { "obsidian", "2" },
+        { "crying_obsidian", "3" }, { "redstone", "2" }, { "piston", "3" }, { "observer", "3" },
+        { "repeater", "3" }, { "comparator", "3" }, { "dispenser", "3" }, { "dropper", "3" },
+        { "farmland", "3" }, { "sugar_cane", "2" }, { "bamboo", "2" }, { "kelp", "2" }
+    };
+
     private static final String[] NATURAL = {
         "air", "stone", "granite", "diorite", "andesite", "tuff", "deepslate", "dirt", "gravel",
         "sand", "clay", "bedrock", "water", "lava", "_ore", "sculk", "copper", "calcite",
         "basalt", "amethyst", "dripstone", "moss", "mud", "snow", "ice", "pointed", "geode",
         "leaves", "grass", "vine", "roots", "cave_", "trial_spawner", "vault", "budding",
-        "obsidian", "crying_obsidian", "cobblestone", "netherrack", "blackstone", "quartz",
-        "glowstone", "magma", "soul_", "end_stone", "purpur", "chorus", "prismarine",
-        "wood", "log", "planks", "fence", "stairs", "slab", "wall", "glass", "terracotta",
-        "concrete", "wool", "carpet", "torch", "lantern", "rail", "minecart", "web"
+        "netherrack", "blackstone", "quartz", "magma", "soul_", "end_stone", "purpur",
+        "chorus", "prismarine", "log", "wood", "rail", "minecart", "web", "cobweb", "infested_"
     };
 
-    private static IdentityHashMap<Block, Integer> baseW, shadowW, leakW;
+    private static IdentityHashMap<Block, Integer> baseW, bypassW;
     private static IdentityHashMap<Block, String> names;
     private static final Map<Long, Integer> entityLeaks = new HashMap<>();
 
@@ -82,15 +100,13 @@ public final class Scan {
         if (names != null) return;
         names = new IdentityHashMap<>();
         baseW = new IdentityHashMap<>();
-        shadowW = new IdentityHashMap<>();
-        leakW = new IdentityHashMap<>();
+        bypassW = new IdentityHashMap<>();
         for (Block b : Registries.BLOCK) {
             String n = Registries.BLOCK.getId(b).getPath();
             names.put(b, n);
             int bw = ruleWeight(STASH_RULES, n, 0);
             if (bw > 0) baseW.put(b, bw);
-            shadowW.put(b, bw);
-            leakW.put(b, leakWeight(n));
+            bypassW.put(b, bypassWeight(n));
         }
     }
 
@@ -102,10 +118,14 @@ public final class Scan {
         return best;
     }
 
-    private static int leakWeight(String name) {
-        int w = ruleWeight(STASH_RULES, name, 0);
-        if (w > 0) return w;
-        for (String nat : NATURAL) if (name.contains(nat)) return 0;
+    private static int bypassWeight(String name) {
+        int stashW = ruleWeight(STASH_RULES, name, 0);
+        if (stashW > 0) return stashW;
+        int playerBlockW = ruleWeight(BYPASS_RULES, name, 0);
+        if (playerBlockW > 0) return playerBlockW;
+        for (String nat : NATURAL) {
+            if (name.contains(nat)) return 0;
+        }
         return 1;
     }
 
@@ -130,15 +150,14 @@ public final class Scan {
         int bottom = world.getBottomY();
         int hideY = DominatorConfig.dsHideBelowY;
         int maxY = DominatorConfig.dsMaxY;
-        boolean ds = DominatorConfig.deepslateEnabled;
+        boolean pb = DominatorConfig.deepslateEnabled; // Player Bypass toggle
         boolean bf = DominatorConfig.baseFinderEnabled;
         int yTop = bf ? (bottom + world.getHeight() - 1) : Math.max(maxY, hideY);
 
         Map<String, Integer> baseParts = bf ? new HashMap<>() : null;
-        Map<String, Integer> shadowParts = ds ? new HashMap<>() : null;
-        Map<String, Integer> leakParts = (ds && DominatorConfig.dsLeaks) ? new HashMap<>() : null;
-        int baseScore = 0, shadowScore = 0, leakScore = 0;
-        int[] baseLead = new int[3], shadowLead = new int[3], leakLead = new int[3];
+        Map<String, Integer> bypassParts = pb ? new HashMap<>() : null;
+        int baseScore = 0, bypassScore = 0;
+        int[] baseLead = new int[3], bypassLead = new int[3];
         int solidBelow = 0, deepslateBelow = 0;
 
         ChunkSection[] sections = chunk.getSectionArray();
@@ -153,7 +172,7 @@ public final class Scan {
                 int y = secBaseY + sy;
                 if (y > yTop) break;
                 boolean underHide = y <= hideY;
-                boolean inShadow = y <= maxY;
+                boolean inBypassZone = y <= maxY;
 
                 for (int x = 0; x < 16; x++) {
                     for (int z = 0; z < 16; z++) {
@@ -170,28 +189,18 @@ public final class Scan {
                                 }
                             }
                         }
-                        if (ds) {
+                        if (pb) {
                             if (underHide) {
                                 solidBelow++;
                                 if (b == Blocks.DEEPSLATE) deepslateBelow++;
                             }
-                            if (inShadow) {
-                                Integer w = shadowW.get(b);
+                            if (inBypassZone && DominatorConfig.dsLeaks) {
+                                Integer w = bypassW.get(b);
                                 if (w != null && w > 0) {
-                                    shadowScore += w;
-                                    addHit(shadowParts, names.get(b));
-                                    if (shadowLead[0] == 0 && shadowLead[1] == 0 && shadowLead[2] == 0) {
-                                        shadowLead[0] = (cx << 4) + x; shadowLead[1] = y; shadowLead[2] = (cz << 4) + z;
-                                    }
-                                }
-                            }
-                            if (underHide && DominatorConfig.dsLeaks) {
-                                Integer w = leakW.get(b);
-                                if (w != null && w > 0) {
-                                    leakScore += w;
-                                    addHit(leakParts, names.get(b));
-                                    if (leakLead[0] == 0 && leakLead[1] == 0 && leakLead[2] == 0) {
-                                        leakLead[0] = (cx << 4) + x; leakLead[1] = y; leakLead[2] = (cz << 4) + z;
+                                    bypassScore += w;
+                                    addHit(bypassParts, names.get(b));
+                                    if (bypassLead[0] == 0 && bypassLead[1] == 0 && bypassLead[2] == 0) {
+                                        bypassLead[0] = (cx << 4) + x; bypassLead[1] = y; bypassLead[2] = (cz << 4) + z;
                                     }
                                 }
                             }
@@ -202,50 +211,52 @@ public final class Scan {
         }
 
         boolean maskedNow = false;
-        if (ds) {
+        if (pb) {
             chunksScanned++;
             maskedNow = solidBelow > 4000 && ((double) deepslateBelow / Math.max(1, solidBelow)) > 0.97;
             if (maskedNow) chunksPreMasked++;
+
             if (DominatorConfig.dsLeaks) {
                 int be = 0;
                 for (BlockPos bp : chunk.getBlockEntities().keySet()) {
-                    if (bp.getY() > hideY) continue;
+                    if (bp.getY() > maxY) continue;
                     be++;
-                    if (leakLead[0] == 0 && leakLead[1] == 0 && leakLead[2] == 0) {
-                        leakLead[0] = bp.getX(); leakLead[1] = bp.getY(); leakLead[2] = bp.getZ();
+                    if (bypassLead[0] == 0 && bypassLead[1] == 0 && bypassLead[2] == 0) {
+                        bypassLead[0] = bp.getX(); bypassLead[1] = bp.getY(); bypassLead[2] = bp.getZ();
                     }
                 }
-                if (be > 0) { leakScore += be * 3; addHit(leakParts, "block-entity", be); }
+                if (be > 0) {
+                    bypassScore += be * 3;
+                    addHit(bypassParts, "block-entity", be);
+                }
                 if (DominatorConfig.dsEntityLeaks) {
                     Integer ent = entityLeaks.get(chunkKey);
-                    if (ent != null && ent > 0) { leakScore += ent; addHit(leakParts, "entity", ent); }
+                    if (ent != null && ent > 0) {
+                        bypassScore += ent;
+                        addHit(bypassParts, "entity", ent);
+                    }
                 }
             }
         }
 
         if (bf && baseScore >= DominatorConfig.baseMinScore) {
-            Find f = build(client, dim, cx, cz, baseScore, "stash", baseParts, baseLead, maskedNow);
+            Find f = build(client, dim, cx, cz, baseScore, "STASH", baseParts, baseLead, maskedNow);
             baseFinds.add(f);
             if (baseFinds.size() > 100) baseFinds.remove(0);
             DominatorClient.log("Stash (" + baseScore + " pts) @ " + baseLead[0] + ", " + baseLead[1] + ", " + baseLead[2] + " [" + f.parts + "]");
         }
 
-        if (ds) {
-            if (DominatorConfig.dsShadow && shadowScore >= DominatorConfig.dsMinScore) {
-                shadowHits++;
-                Find f = build(client, dim, cx, cz, shadowScore, maskedNow ? "pre-masked" : "shadow", shadowParts, shadowLead, maskedNow);
-                deepFinds.add(f);
-                DominatorClient.log("Deepslate Hit (" + shadowScore + " pts) @ " + shadowLead[0] + ", " + shadowLead[1] + ", " + shadowLead[2]);
-            }
-            if (DominatorConfig.dsLeaks && leakScore >= DominatorConfig.dsMinScore) {
-                leakHits++;
-                Find f = build(client, dim, cx, cz, leakScore, "leak", leakParts, leakLead, false);
-                deepFinds.add(f);
-            }
-            while (deepFinds.size() > 100) deepFinds.remove(0);
-            if (!maskedNow && pending.size() < 32) {
-                pending.add(new Pending(chunkKey, tickCounter + 40));
-            }
+        if (pb && bypassScore >= DominatorConfig.dsMinScore) {
+            leakHits++;
+            if (maskedNow) shadowHits++;
+            Find f = build(client, dim, cx, cz, bypassScore, "BYPASS", bypassParts, bypassLead, maskedNow);
+            baseFinds.add(f);
+            if (baseFinds.size() > 100) baseFinds.remove(0);
+            DominatorClient.log("Player Bypass (" + bypassScore + " pts) @ " + bypassLead[0] + ", " + bypassLead[1] + ", " + bypassLead[2] + " [" + f.parts + "]");
+        }
+
+        if (pb && !maskedNow && pending.size() < 32) {
+            pending.add(new Pending(chunkKey, tickCounter + 40));
         }
     }
 
@@ -336,9 +347,9 @@ public final class Scan {
     private static void refreshEntityLeaks(MinecraftClient client) {
         entityLeaks.clear();
         ClientWorld w = client.world;
-        int hideY = DominatorConfig.dsHideBelowY;
+        int maxY = DominatorConfig.dsMaxY;
         for (Entity e : w.getEntities()) {
-            if (e == client.player || e.getY() > hideY) continue;
+            if (e == client.player || e.getY() > maxY) continue;
             long key = ChunkPos.toLong(e.getBlockX() >> 4, e.getBlockZ() >> 4);
             int add = e instanceof PlayerEntity ? 4 : 2;
             Integer cur = entityLeaks.get(key);
