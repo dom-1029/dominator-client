@@ -20,6 +20,7 @@ import net.fabricmc.loader.api.FabricLoader;
 public final class DominatorConfig {
     // module switches
     public static boolean pvpEnabled = false;
+    public static boolean autoTotemEnabled = false;
     public static boolean humanizerEnabled = true;
     public static boolean detectorEnabled = true;
     public static boolean espEnabled = true;
@@ -40,6 +41,11 @@ public final class DominatorConfig {
     public static double pvpOnTargetRad = 0.10;
     public static double pvpCooldownPad = 1.08;
     public static boolean pvpSprintReset = true;
+
+    // auto totem
+    public static double totemDelayMs = 120;
+    public static boolean totemOnlyLow = false;
+    public static double totemHealth = 10.0;
 
     // humanizer
     public static double reactionMsMin = 140;
@@ -122,6 +128,7 @@ public final class DominatorConfig {
     public static final String[][] MODULES = {
         { "perfBoostEnabled", "FPS Boost", "0" },
         { "pvpEnabled", "PvP", "1" },
+        { "autoTotemEnabled", "Auto Totem", "1" },
         { "humanizerEnabled", "Humanizer", "0" },
         { "detectorEnabled", "Player Detector", "0" },
         { "espEnabled", "Player ESP", "0" },
