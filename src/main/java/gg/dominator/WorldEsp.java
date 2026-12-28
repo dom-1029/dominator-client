@@ -105,6 +105,7 @@ public final class WorldEsp {
     private static int tickCounter = 0;
 
     private static final Vector3f LOOK_VEC = new Vector3f();
+    private static final VoxelShape PLAYER_SHAPE = VoxelShapes.cuboid(0.0, 0.0, 0.0, 0.6, 1.8, 0.6);
 
     private WorldEsp() {}
 
@@ -146,13 +147,15 @@ public final class WorldEsp {
         int pChunkX = client.player.getBlockX() >> 4;
         int pChunkZ = client.player.getBlockZ() >> 4;
 
+        // 1. Validate & refresh Storage ESP on tick (not per-frame)
         if (DominatorConfig.storageEspEnabled) {
-            if (tickCounter % 10 == 0 || STORAGE_CACHE.isEmpty()) {
+            if (tickCounter % 15 == 0 || STORAGE_CACHE.isEmpty()) {
                 STORAGE_CACHE.clear();
                 double maxRangeSq = DominatorConfig.storageEspRange * DominatorConfig.storageEspRange;
                 int cRad = Math.max(2, (int) Math.ceil(DominatorConfig.storageEspRange / 16.0));
                 Vec3d pPos = client.player.getEntityPos();
 
+                outer:
                 for (int dx = -cRad; dx <= cRad; dx++) {
                     for (int dz = -cRad; dz <= cRad; dz++) {
                         WorldChunk chunk = client.world.getChunkManager().getWorldChunk(pChunkX + dx, pChunkZ + dz);
@@ -172,16 +175,22 @@ public final class WorldEsp {
                             TrackedBlock tb = new TrackedBlock(bp, state.getBlock(), col);
                             cacheShape(client.world, tb, state);
                             STORAGE_CACHE.add(tb);
-                            if (STORAGE_CACHE.size() >= 500) return;
+                            if (STORAGE_CACHE.size() >= 350) break outer;
                         }
                     }
                 }
+            } else {
+                STORAGE_CACHE.removeIf(tb -> client.world.getBlockState(tb.pos).getBlock() != tb.block);
             }
-        } else {
+        } else if (!STORAGE_CACHE.isEmpty()) {
             STORAGE_CACHE.clear();
         }
 
-        if (!DominatorConfig.blockEspEnabled) return;
+        // 2. Validate & scan Block ESP on tick (2 chunks/tick max)
+        if (!DominatorConfig.blockEspEnabled) {
+            if (!CHUNK_CACHE.isEmpty()) CHUNK_CACHE.clear();
+            return;
+        }
 
         syncActiveBlocks();
         if (ACTIVE_BLOCKS.isEmpty()) {
@@ -189,13 +198,17 @@ public final class WorldEsp {
             return;
         }
 
+        for (List<TrackedBlock> list : CHUNK_CACHE.values()) {
+            list.removeIf(tb -> client.world.getBlockState(tb.pos).getBlock() != tb.block);
+        }
+
         int chunkRadius = Math.max(2, (int) Math.ceil(DominatorConfig.blockEspRange / 16.0));
 
-        if (tickCounter % 10 == 0) {
+        if (tickCounter % 15 == 0) {
             for (int dx = -chunkRadius; dx <= chunkRadius; dx++) {
                 for (int dz = -chunkRadius; dz <= chunkRadius; dz++) {
                     long key = ChunkPos.toLong(pChunkX + dx, pChunkZ + dz);
-                    if (!CHUNK_CACHE.containsKey(key) || (Math.abs(dx) <= 1 && Math.abs(dz) <= 1 && tickCounter % 20 == 0)) {
+                    if (!CHUNK_CACHE.containsKey(key) || (Math.abs(dx) <= 1 && Math.abs(dz) <= 1 && tickCounter % 30 == 0)) {
                         DIRTY_CHUNKS.add(key);
                     }
                 }
@@ -208,7 +221,7 @@ public final class WorldEsp {
 
         int scanned = 0;
         Iterator<Long> dirtyIt = DIRTY_CHUNKS.iterator();
-        while (dirtyIt.hasNext() && scanned < 3) {
+        while (dirtyIt.hasNext() && scanned < 2) {
             long key = dirtyIt.next();
             dirtyIt.remove();
             WorldChunk chunk = client.world.getChunkManager().getWorldChunk(
@@ -257,7 +270,7 @@ public final class WorldEsp {
                             TrackedBlock tb = new TrackedBlock(new BlockPos(cx + x, baseY + sy, cz + z), b, colorForBlock(b));
                             cacheShape(world, tb, st);
                             list.add(tb);
-                            if (list.size() >= 300) return list;
+                            if (list.size() >= 250) return list;
                         }
                     }
                 }
@@ -310,41 +323,38 @@ public final class WorldEsp {
 
         LOOK_VEC.set(0.0f, 0.0f, -1.0f);
         camera.getRotation().transform(LOOK_VEC);
-        float startX = LOOK_VEC.x * 0.25f;
-        float startY = LOOK_VEC.y * 0.25f;
-        float startZ = LOOK_VEC.z * 0.25f;
+        float fwdX = LOOK_VEC.x;
+        float fwdY = LOOK_VEC.y;
+        float fwdZ = LOOK_VEC.z;
+        float startX = fwdX * 0.25f;
+        float startY = fwdY * 0.25f;
+        float startZ = fwdZ * 0.25f;
 
         VertexConsumer fillConsumer = consumers.getBuffer(ESP_FILL_LAYER);
         VertexConsumer lineConsumer = consumers.getBuffer(ESP_LINES_LAYER);
 
-        // 1. Storage ESP
         if (DominatorConfig.storageEspEnabled && !STORAGE_CACHE.isEmpty()) {
             float fillA = clampAlpha(DominatorConfig.storageFillOpacity);
             float lineA = clampAlpha(DominatorConfig.storageOutlineOpacity);
             double maxSq = DominatorConfig.storageEspRange * DominatorConfig.storageEspRange;
-            renderList3D(matrices, fillConsumer, lineConsumer, client.world, STORAGE_CACHE,
-                    camPos, maxSq, fillA, lineA, DominatorConfig.storageTracers, startX, startY, startZ);
+            renderList3D(matrices, fillConsumer, lineConsumer, STORAGE_CACHE,
+                    camPos, maxSq, fillA, lineA, DominatorConfig.storageTracers,
+                    fwdX, fwdY, fwdZ, startX, startY, startZ);
         }
 
-        // 2. Block ESP
         if (DominatorConfig.blockEspEnabled && !CHUNK_CACHE.isEmpty()) {
             float fillA = clampAlpha(DominatorConfig.blockFillOpacity);
             float lineA = clampAlpha(DominatorConfig.blockOutlineOpacity);
             double maxSq = DominatorConfig.blockEspRange * DominatorConfig.blockEspRange;
             for (List<TrackedBlock> list : CHUNK_CACHE.values()) {
-                renderList3D(matrices, fillConsumer, lineConsumer, client.world, list,
-                        camPos, maxSq, fillA, lineA, DominatorConfig.blockTracers, startX, startY, startZ);
+                renderList3D(matrices, fillConsumer, lineConsumer, list,
+                        camPos, maxSq, fillA, lineA, DominatorConfig.blockTracers,
+                        fwdX, fwdY, fwdZ, startX, startY, startZ);
             }
         }
 
-        // 3. Player 3D Box + Outline + Tracer ESP
         if (DominatorConfig.espEnabled) {
             renderPlayers3D(matrices, fillConsumer, lineConsumer, client, camPos, tickDelta, startX, startY, startZ);
-        }
-
-        if (consumers instanceof VertexConsumerProvider.Immediate immediate) {
-            immediate.draw(ESP_FILL_LAYER);
-            immediate.draw(ESP_LINES_LAYER);
         }
     }
 
@@ -380,15 +390,15 @@ public final class WorldEsp {
             float y2 = (float) (lerped.y + height - camPos.y);
             float z2 = (float) (lerped.z + halfD - camPos.z);
 
-            matrices.push();
-
             if (fillA > 0.005f) {
                 emitFilledBox(matrices.peek().getPositionMatrix(), fillConsumer, x1, y1, z1, x2, y2, z2, r, g, b, fillA);
             }
 
             if (lineA > 0.005f) {
                 int argb = ((int) (lineA * 255.0f) << 24) | color;
-                VoxelShape boxShape = VoxelShapes.cuboid(0.0, 0.0, 0.0, halfW * 2.0, height, halfD * 2.0);
+                VoxelShape boxShape = (Math.abs(halfW - 0.3) < 0.01 && Math.abs(height - 1.8) < 0.01)
+                        ? PLAYER_SHAPE
+                        : VoxelShapes.cuboid(0.0, 0.0, 0.0, halfW * 2.0, height, halfD * 2.0);
                 VertexRendering.drawOutline(matrices, lineConsumer, boxShape, x1, y1, z1, argb, 1.5f);
             }
 
@@ -403,63 +413,58 @@ public final class WorldEsp {
                 float dz = endZ - startZ;
                 float len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
                 if (len > 1e-4f) {
-                    float nx = dx / len;
-                    float ny = dy / len;
-                    float nz = dz / len;
+                    float inv = 1.0f / len;
                     MatrixStack.Entry entry = matrices.peek();
-                    lineConsumer.vertex(entry, startX, startY, startZ).color(r, g, b, tracerA).normal(entry, nx, ny, nz).lineWidth(1.5f);
-                    lineConsumer.vertex(entry, endX, endY, endZ).color(r, g, b, tracerA).normal(entry, nx, ny, nz).lineWidth(1.5f);
+                    lineConsumer.vertex(entry, startX, startY, startZ).color(r, g, b, tracerA).normal(entry, dx * inv, dy * inv, dz * inv).lineWidth(1.5f);
+                    lineConsumer.vertex(entry, endX, endY, endZ).color(r, g, b, tracerA).normal(entry, dx * inv, dy * inv, dz * inv).lineWidth(1.5f);
                 }
             }
-
-            matrices.pop();
         }
     }
 
     private static void renderList3D(MatrixStack matrices, VertexConsumer fillConsumer, VertexConsumer lineConsumer,
-                                     ClientWorld world, List<TrackedBlock> list, Vec3d camPos,
+                                     List<TrackedBlock> list, Vec3d camPos,
                                      double maxRangeSq, float fillA, float lineA, boolean tracers,
+                                     float fwdX, float fwdY, float fwdZ,
                                      float startX, float startY, float startZ) {
         if (list.isEmpty() || (fillA <= 0.005f && lineA <= 0.005f && !tracers)) return;
 
-        Iterator<TrackedBlock> it = list.iterator();
-        while (it.hasNext()) {
-            TrackedBlock tb = it.next();
-            BlockState st = world.getBlockState(tb.pos);
-            if (st.getBlock() != tb.block) {
-                it.remove();
-                continue;
-            }
+        Matrix4f mat = matrices.peek().getPositionMatrix();
+        MatrixStack.Entry entry = matrices.peek();
+
+        for (int idx = 0; idx < list.size(); idx++) {
+            TrackedBlock tb = list.get(idx);
+            if (!tb.ready) continue;
             if (tb.pos.getSquaredDistance(camPos) > maxRangeSq) continue;
-            if (!tb.ready) cacheShape(world, tb, st);
 
             double offX = tb.pos.getX() - camPos.x;
             double offY = tb.pos.getY() - camPos.y;
             double offZ = tb.pos.getZ() - camPos.z;
 
+            // Fast behind-camera check: skip box fill/outline when tracers are off
+            double dot = (offX + 0.5) * fwdX + (offY + 0.5) * fwdY + (offZ + 0.5) * fwdZ;
+            boolean inView = dot > -1.2;
+            if (!inView && !tracers) continue;
+
             float r = ((tb.color >> 16) & 0xFF) / 255.0f;
             float g = ((tb.color >> 8) & 0xFF) / 255.0f;
             float b = (tb.color & 0xFF) / 255.0f;
 
-            matrices.push();
-
-            if (fillA > 0.005f) {
-                Matrix4f mat = matrices.peek().getPositionMatrix();
-                for (int i = 0; i < tb.boxes.size(); i++) {
-                    Box box = tb.boxes.get(i);
-                    float x1 = (float) (offX + box.minX);
-                    float y1 = (float) (offY + box.minY);
-                    float z1 = (float) (offZ + box.minZ);
-                    float x2 = (float) (offX + box.maxX);
-                    float y2 = (float) (offY + box.maxY);
-                    float z2 = (float) (offZ + box.maxZ);
-                    emitFilledBox(mat, fillConsumer, x1, y1, z1, x2, y2, z2, r, g, b, fillA);
+            if (inView) {
+                if (fillA > 0.005f) {
+                    for (int i = 0; i < tb.boxes.size(); i++) {
+                        Box box = tb.boxes.get(i);
+                        emitFilledBox(mat, fillConsumer,
+                                (float) (offX + box.minX), (float) (offY + box.minY), (float) (offZ + box.minZ),
+                                (float) (offX + box.maxX), (float) (offY + box.maxY), (float) (offZ + box.maxZ),
+                                r, g, b, fillA);
+                    }
                 }
-            }
 
-            if (lineA > 0.005f) {
-                int argb = ((int) (lineA * 255.0f) << 24) | (tb.color & 0x00FFFFFF);
-                VertexRendering.drawOutline(matrices, lineConsumer, tb.shape, offX, offY, offZ, argb, 1.5f);
+                if (lineA > 0.005f) {
+                    int argb = ((int) (lineA * 255.0f) << 24) | (tb.color & 0x00FFFFFF);
+                    VertexRendering.drawOutline(matrices, lineConsumer, tb.shape, offX, offY, offZ, argb, 1.5f);
+                }
             }
 
             if (tracers) {
@@ -473,48 +478,42 @@ public final class WorldEsp {
                 float dz = endZ - startZ;
                 float len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
                 if (len > 1e-4f) {
-                    float nx = dx / len;
-                    float ny = dy / len;
-                    float nz = dz / len;
-                    MatrixStack.Entry entry = matrices.peek();
-                    lineConsumer.vertex(entry, startX, startY, startZ).color(r, g, b, tracerA).normal(entry, nx, ny, nz).lineWidth(1.5f);
-                    lineConsumer.vertex(entry, endX, endY, endZ).color(r, g, b, tracerA).normal(entry, nx, ny, nz).lineWidth(1.5f);
+                    float inv = 1.0f / len;
+                    lineConsumer.vertex(entry, startX, startY, startZ).color(r, g, b, tracerA).normal(entry, dx * inv, dy * inv, dz * inv).lineWidth(1.5f);
+                    lineConsumer.vertex(entry, endX, endY, endZ).color(r, g, b, tracerA).normal(entry, dx * inv, dy * inv, dz * inv).lineWidth(1.5f);
                 }
             }
-
-            matrices.pop();
         }
     }
 
     private static void emitFilledBox(Matrix4f mat, VertexConsumer vc,
                                       float x1, float y1, float z1, float x2, float y2, float z2,
                                       float r, float g, float b, float a) {
-        // Bottom (-Y)
         vc.vertex(mat, x1, y1, z1).color(r, g, b, a);
         vc.vertex(mat, x2, y1, z1).color(r, g, b, a);
         vc.vertex(mat, x2, y1, z2).color(r, g, b, a);
         vc.vertex(mat, x1, y1, z2).color(r, g, b, a);
-        // Top (+Y)
+
         vc.vertex(mat, x1, y2, z1).color(r, g, b, a);
         vc.vertex(mat, x1, y2, z2).color(r, g, b, a);
         vc.vertex(mat, x2, y2, z2).color(r, g, b, a);
         vc.vertex(mat, x2, y2, z1).color(r, g, b, a);
-        // North (-Z)
+
         vc.vertex(mat, x1, y1, z1).color(r, g, b, a);
         vc.vertex(mat, x1, y2, z1).color(r, g, b, a);
         vc.vertex(mat, x2, y2, z1).color(r, g, b, a);
         vc.vertex(mat, x2, y1, z1).color(r, g, b, a);
-        // South (+Z)
+
         vc.vertex(mat, x1, y1, z2).color(r, g, b, a);
         vc.vertex(mat, x2, y1, z2).color(r, g, b, a);
         vc.vertex(mat, x2, y2, z2).color(r, g, b, a);
         vc.vertex(mat, x1, y2, z2).color(r, g, b, a);
-        // West (-X)
+
         vc.vertex(mat, x1, y1, z1).color(r, g, b, a);
         vc.vertex(mat, x1, y1, z2).color(r, g, b, a);
         vc.vertex(mat, x1, y2, z2).color(r, g, b, a);
         vc.vertex(mat, x1, y2, z1).color(r, g, b, a);
-        // East (+X)
+
         vc.vertex(mat, x2, y1, z1).color(r, g, b, a);
         vc.vertex(mat, x2, y2, z1).color(r, g, b, a);
         vc.vertex(mat, x2, y2, z2).color(r, g, b, a);
