@@ -54,8 +54,12 @@ public final class DominatorConfig {
     // storage esp & block esp
     public static double storageEspRange = 128;
     public static boolean storageTracers = true;
+    public static double storageFillOpacity = 0.28;
+    public static double storageOutlineOpacity = 0.86;
     public static double blockEspRange = 64;
     public static boolean blockTracers = true;
+    public static double blockFillOpacity = 0.28;
+    public static double blockOutlineOpacity = 0.86;
 
     // Preset list of blocks shown in the BLOCKS tab + currently activated ones
     public static final List<String> PRESET_ESP_BLOCKS = new ArrayList<>(Arrays.asList(
