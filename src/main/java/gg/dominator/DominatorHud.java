@@ -25,6 +25,7 @@ public final class DominatorHud implements HudElement {
         if (client.player == null || client.textRenderer == null || client.options.hudHidden) return;
 
         float tickDelta = tickCounter.getTickProgress(true);
+        PlayerTags.render(ctx, tickDelta);
         ItemTags.render(ctx, tickDelta);
 
         int winW = client.getWindow().getScaledWidth();
@@ -46,11 +47,13 @@ public final class DominatorHud implements HudElement {
         ly += 19;
 
         List<ActiveEntry> modules = new ArrayList<>();
+        if (DominatorConfig.perfBoostEnabled) modules.add(new ActiveEntry("FPS Boost", 0xFF38BDF8));
         if (DominatorConfig.pvpEnabled) modules.add(new ActiveEntry("PvP Combat", 0xFFFF7B72));
         if (DominatorConfig.storageEspEnabled) modules.add(new ActiveEntry("Storage ESP", 0xFFF59E0B));
         if (DominatorConfig.blockEspEnabled) modules.add(new ActiveEntry("Block ESP", 0xFF38BDF8));
+        if (DominatorConfig.playerTagsEnabled) modules.add(new ActiveEntry("Player Nametags", 0xFFF472B6));
         if (DominatorConfig.itemTagsEnabled) modules.add(new ActiveEntry("Item Nametags", 0xFFA78BFA));
-        if (DominatorConfig.espEnabled) modules.add(new ActiveEntry("Player Glow", 0xFF6EE7B7));
+        if (DominatorConfig.espEnabled) modules.add(new ActiveEntry("Player ESP", 0xFF6EE7B7));
         if (DominatorConfig.detectorEnabled) modules.add(new ActiveEntry("Player Radar", 0xFF6EE7B7));
         if (DominatorConfig.baseFinderEnabled) modules.add(new ActiveEntry("Stash Finder", 0xFFFBBF24));
         if (DominatorConfig.deepslateEnabled) modules.add(new ActiveEntry("Deepslate Scan", 0xFF94A3B8));
@@ -78,7 +81,6 @@ public final class DominatorHud implements HudElement {
         int rx = winW - panelW - 10;
         int ry = 10;
 
-        // Radar header
         ctx.fill(rx, ry, rx + panelW, ry + 15, 0xCC0D0F14);
         ctx.fill(rx + panelW - 2, ry, rx + panelW, ry + 15, 0xFF6EE7B7);
         ctx.drawText(client.textRenderer, "NEARBY PLAYERS", rx + 6, ry + 4, 0xFF9CA3AF, false);
