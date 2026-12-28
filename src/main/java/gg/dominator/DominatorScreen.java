@@ -25,6 +25,7 @@ public final class DominatorScreen extends Screen {
         "humanizerEnabled", "humanizerEnabled", "humanizerEnabled", "humanizerEnabled",
         "detectorEnabled",
         "espEnabled", "espEnabled", "espEnabled", "espEnabled",
+        "playerTagsEnabled", "playerTagsEnabled", "playerTagsEnabled", "playerTagsEnabled", "playerTagsEnabled",
         "itemTagsEnabled", "itemTagsEnabled",
         "storageEspEnabled", "storageEspEnabled", "storageEspEnabled", "storageEspEnabled",
         "blockEspEnabled", "blockEspEnabled", "blockEspEnabled", "blockEspEnabled",
@@ -37,6 +38,7 @@ public final class DominatorScreen extends Screen {
         "reactionMsMax", "jitterRad", "pauseChance", "swingJitter",
         "detectRadius",
         "playerFillOpacity", "playerOutlineOpacity", "playerTracers", "playerGlow",
+        "playerTagScale", "playerTagItems", "playerTagDurability", "playerTagHealth", "playerTagDistance",
         "itemTagRange", "itemTagScale",
         "storageEspRange", "storageFillOpacity", "storageOutlineOpacity", "storageTracers",
         "blockEspRange", "blockFillOpacity", "blockOutlineOpacity", "blockTracers",
@@ -49,15 +51,16 @@ public final class DominatorScreen extends Screen {
         "Reaction delay max", "Aim wobble", "Pause chance", "Swing jitter",
         "Detect radius",
         "Fill opacity", "Outline opacity", "Player tracers", "Vanilla glow",
+        "Name scale", "Armor & hands", "Durability (0/1/2)", "Show health", "Show distance",
         "Item tag range", "Tag scale",
         "Storage range", "Fill opacity", "Outline opacity", "Storage tracers",
         "Block ESP range", "Fill opacity", "Outline opacity", "Block tracers",
         "Min stash score",
         "Min score", "Hide line Y", "Underground entities"
     };
-    private static final double[] K_MIN = { 0, 2.5, 6, 0.02, 0, 100, 0, 0.0, 0, 32, 0.0, 0.0, 0, 0, 16, 0.40, 16, 0.0, 0.0, 0, 16, 0.0, 0.0, 0, 5, 5, -64, 0 };
-    private static final double[] K_MAX = { 1, 4.0, 90, 0.30, 1, 600, 0.08, 0.50, 0.30, 512, 1.0, 1.0, 1, 1, 128, 2.00, 256, 1.0, 1.0, 1, 160, 1.0, 1.0, 1, 60, 60, 32, 1 };
-    private static final boolean[] K_BOOL = { true, false, false, false, true, false, false, false, false, false, false, false, true, true, false, false, false, false, false, true, false, false, false, true, false, false, false, true };
+    private static final double[] K_MIN = { 0, 2.5, 6, 0.02, 0, 100, 0, 0.0, 0, 32, 0.0, 0.0, 0, 0, 0.60, 0, 0, 0, 0, 16, 0.40, 16, 0.0, 0.0, 0, 16, 0.0, 0.0, 0, 5, 5, -64, 0 };
+    private static final double[] K_MAX = { 1, 4.0, 90, 0.30, 1, 600, 0.08, 0.50, 0.30, 512, 1.0, 1.0, 1, 1, 2.20, 1, 2, 1, 1, 128, 2.00, 256, 1.0, 1.0, 1, 160, 1.0, 1.0, 1, 60, 60, 32, 1 };
+    private static final boolean[] K_BOOL = { true, false, false, false, true, false, false, false, false, false, false, false, true, true, false, true, false, true, true, false, false, false, false, false, true, false, false, false, true, false, false, false, true };
 
     private final Map<String, int[]> rects = new HashMap<>();
     private int tab = 0;
@@ -126,7 +129,13 @@ public final class DominatorScreen extends Screen {
         ctx.disableScissor();
     }
 
-    private static String fmt(double v) {
+    private static String fmt(String field, double v) {
+        if ("playerTagDurability".equals(field)) {
+            int mode = (int) Math.round(v);
+            if (mode == 1) return "Percent";
+            if (mode == 2) return "Raw";
+            return "Off";
+        }
         if (Math.abs(v - Math.rint(v)) < 0.005) return String.valueOf((long) Math.rint(v));
         return String.format(Locale.ROOT, "%.2f", v);
     }
@@ -177,7 +186,7 @@ public final class DominatorScreen extends Screen {
                         ctx.fill(sx1, ky + 5, sx2, ky + 7, 0xFF262B38);
                         ctx.fill(sx1, ky + 5, knob, ky + 7, 0xFF7C8CFF);
                         ctx.fill(knob - 2, ky + 3, knob + 2, ky + 9, 0xFFFFFFFF);
-                        ctx.drawText(textRenderer, fmt(v), sx2 + 8, ky + 2, 0xFFE5E7EB, false);
+                        ctx.drawText(textRenderer, fmt(f, v), sx2 + 8, ky + 2, 0xFFE5E7EB, false);
                         rects.put("slider:" + f, new int[]{ sx1 - 4, ky, sx2 + 4, ky + 14, i });
                     }
                     ky += 17;
@@ -334,7 +343,7 @@ public final class DominatorScreen extends Screen {
         double f = (mouseX - sx1) / Math.max(1.0, sx2 - sx1);
         f = Math.max(0.0, Math.min(1.0, f));
         double span = K_MAX[idx] - K_MIN[idx];
-        double step = span > 100 ? 1.0 : (span > 10 ? 0.5 : 0.05);
+        double step = "playerTagDurability".equals(field) ? 1.0 : (span > 100 ? 1.0 : (span > 10 ? 0.5 : 0.05));
         double v = K_MIN[idx] + f * span;
         v = Math.round(v / step) * step;
         DominatorConfig.set(field, v);
