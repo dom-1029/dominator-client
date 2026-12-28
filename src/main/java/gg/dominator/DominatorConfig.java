@@ -23,6 +23,7 @@ public final class DominatorConfig {
     public static boolean humanizerEnabled = true;
     public static boolean detectorEnabled = true;
     public static boolean espEnabled = true;
+    public static boolean playerTagsEnabled = true;
     public static boolean itemTagsEnabled = true;
     public static boolean storageEspEnabled = true;
     public static boolean blockEspEnabled = false;
@@ -49,13 +50,20 @@ public final class DominatorConfig {
     public static double minMoveDeg = 0.6;
     public static double swingJitter = 0.07;
 
-    // detector / player esp / item tags
+    // detector / player esp / player nametags / item tags
     public static double detectRadius = 160;
     public static boolean detectAnnounce = true;
     public static double playerFillOpacity = 0.25;
     public static double playerOutlineOpacity = 0.85;
     public static boolean playerTracers = false;
     public static boolean playerGlow = true;
+
+    public static double playerTagScale = 1.15;
+    public static boolean playerTagItems = true;
+    public static int playerTagDurability = 1; // 0 = Off, 1 = Percent (%), 2 = Raw points
+    public static boolean playerTagHealth = true;
+    public static boolean playerTagDistance = true;
+
     public static double itemTagRange = 64;
     public static double itemTagScale = 0.85;
 
@@ -117,6 +125,7 @@ public final class DominatorConfig {
         { "humanizerEnabled", "Humanizer", "0" },
         { "detectorEnabled", "Player Detector", "0" },
         { "espEnabled", "Player ESP", "0" },
+        { "playerTagsEnabled", "Player Nametags", "0" },
         { "itemTagsEnabled", "Item Nametags", "0" },
         { "storageEspEnabled", "Storage ESP", "0" },
         { "blockEspEnabled", "Block ESP", "0" },
