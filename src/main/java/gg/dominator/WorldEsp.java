@@ -33,6 +33,7 @@ import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.render.VertexRendering;
 import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.client.world.ClientWorld;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.registry.Registries;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
@@ -63,7 +64,6 @@ public final class WorldEsp {
         }
     }
 
-    // Custom X-Ray RenderLayers (DepthTestFunction.NO_DEPTH_TEST) for Minecraft 1.21.11
     private static final RenderPipeline ESP_FILL_PIPELINE = RenderPipelines.register(
         RenderPipeline.builder(RenderPipelines.POSITION_COLOR_SNIPPET)
             .withLocation(Identifier.of("dominator", "pipeline/esp_fill"))
@@ -295,8 +295,7 @@ public final class WorldEsp {
     }
 
     public static void renderWorld(WorldRenderContext context) {
-        if (!DominatorConfig.storageEspEnabled && !DominatorConfig.blockEspEnabled) return;
-        if (STORAGE_CACHE.isEmpty() && CHUNK_CACHE.isEmpty()) return;
+        if (!DominatorConfig.storageEspEnabled && !DominatorConfig.blockEspEnabled && !DominatorConfig.espEnabled) return;
 
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.world == null || client.player == null) return;
@@ -307,6 +306,7 @@ public final class WorldEsp {
 
         Camera camera = client.gameRenderer.getCamera();
         Vec3d camPos = camera.getCameraPos();
+        float tickDelta = client.getRenderTickCounter().getTickProgress(true);
 
         LOOK_VEC.set(0.0f, 0.0f, -1.0f);
         camera.getRotation().transform(LOOK_VEC);
@@ -317,6 +317,7 @@ public final class WorldEsp {
         VertexConsumer fillConsumer = consumers.getBuffer(ESP_FILL_LAYER);
         VertexConsumer lineConsumer = consumers.getBuffer(ESP_LINES_LAYER);
 
+        // 1. Storage ESP
         if (DominatorConfig.storageEspEnabled && !STORAGE_CACHE.isEmpty()) {
             float fillA = clampAlpha(DominatorConfig.storageFillOpacity);
             float lineA = clampAlpha(DominatorConfig.storageOutlineOpacity);
@@ -325,6 +326,7 @@ public final class WorldEsp {
                     camPos, maxSq, fillA, lineA, DominatorConfig.storageTracers, startX, startY, startZ);
         }
 
+        // 2. Block ESP
         if (DominatorConfig.blockEspEnabled && !CHUNK_CACHE.isEmpty()) {
             float fillA = clampAlpha(DominatorConfig.blockFillOpacity);
             float lineA = clampAlpha(DominatorConfig.blockOutlineOpacity);
@@ -335,9 +337,82 @@ public final class WorldEsp {
             }
         }
 
+        // 3. Player 3D Box + Outline + Tracer ESP
+        if (DominatorConfig.espEnabled) {
+            renderPlayers3D(matrices, fillConsumer, lineConsumer, client, camPos, tickDelta, startX, startY, startZ);
+        }
+
         if (consumers instanceof VertexConsumerProvider.Immediate immediate) {
             immediate.draw(ESP_FILL_LAYER);
             immediate.draw(ESP_LINES_LAYER);
+        }
+    }
+
+    private static void renderPlayers3D(MatrixStack matrices, VertexConsumer fillConsumer, VertexConsumer lineConsumer,
+                                        MinecraftClient client, Vec3d camPos, float tickDelta,
+                                        float startX, float startY, float startZ) {
+        float fillA = clampAlpha(DominatorConfig.playerFillOpacity);
+        float lineA = clampAlpha(DominatorConfig.playerOutlineOpacity);
+        boolean tracers = DominatorConfig.playerTracers;
+        if (fillA <= 0.005f && lineA <= 0.005f && !tracers) return;
+
+        double maxSq = DominatorConfig.detectRadius * DominatorConfig.detectRadius;
+        for (PlayerEntity p : client.world.getPlayers()) {
+            if (p == client.player || !p.isAlive()) continue;
+            if (p.squaredDistanceTo(camPos) > maxSq) continue;
+
+            Detect.Rec rec = Detect.tracked.get(p.getId());
+            int color = (rec != null && rec.facing) ? 0xFF5555 : 0x6EE7B7;
+            float r = ((color >> 16) & 0xFF) / 255.0f;
+            float g = ((color >> 8) & 0xFF) / 255.0f;
+            float b = (color & 0xFF) / 255.0f;
+
+            Vec3d lerped = p.getLerpedPos(tickDelta);
+            Box bb = p.getBoundingBox();
+            double halfW = (bb.maxX - bb.minX) * 0.5;
+            double height = bb.maxY - bb.minY;
+            double halfD = (bb.maxZ - bb.minZ) * 0.5;
+
+            float x1 = (float) (lerped.x - halfW - camPos.x);
+            float y1 = (float) (lerped.y - camPos.y);
+            float z1 = (float) (lerped.z - halfD - camPos.z);
+            float x2 = (float) (lerped.x + halfW - camPos.x);
+            float y2 = (float) (lerped.y + height - camPos.y);
+            float z2 = (float) (lerped.z + halfD - camPos.z);
+
+            matrices.push();
+
+            if (fillA > 0.005f) {
+                emitFilledBox(matrices.peek().getPositionMatrix(), fillConsumer, x1, y1, z1, x2, y2, z2, r, g, b, fillA);
+            }
+
+            if (lineA > 0.005f) {
+                int argb = ((int) (lineA * 255.0f) << 24) | color;
+                VoxelShape boxShape = VoxelShapes.cuboid(0.0, 0.0, 0.0, halfW * 2.0, height, halfD * 2.0);
+                VertexRendering.drawOutline(matrices, lineConsumer, boxShape, x1, y1, z1, argb, 1.5f);
+            }
+
+            if (tracers) {
+                float tracerA = lineA > 0.005f ? lineA : 0.75f;
+                float endX = (x1 + x2) * 0.5f;
+                float endY = (y1 + y2) * 0.5f;
+                float endZ = (z1 + z2) * 0.5f;
+
+                float dx = endX - startX;
+                float dy = endY - startY;
+                float dz = endZ - startZ;
+                float len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+                if (len > 1e-4f) {
+                    float nx = dx / len;
+                    float ny = dy / len;
+                    float nz = dz / len;
+                    MatrixStack.Entry entry = matrices.peek();
+                    lineConsumer.vertex(entry, startX, startY, startZ).color(r, g, b, tracerA).normal(entry, nx, ny, nz).lineWidth(1.5f);
+                    lineConsumer.vertex(entry, endX, endY, endZ).color(r, g, b, tracerA).normal(entry, nx, ny, nz).lineWidth(1.5f);
+                }
+            }
+
+            matrices.pop();
         }
     }
 
@@ -368,7 +443,6 @@ public final class WorldEsp {
 
             matrices.push();
 
-            // 1. True 3D filled VoxelShape (fills each exact sub-box of hoppers, chests, anvils, etc.)
             if (fillA > 0.005f) {
                 Matrix4f mat = matrices.peek().getPositionMatrix();
                 for (int i = 0; i < tb.boxes.size(); i++) {
@@ -383,13 +457,11 @@ public final class WorldEsp {
                 }
             }
 
-            // 2. Smooth hardware-rendered 3D VoxelShape outline
             if (lineA > 0.005f) {
                 int argb = ((int) (lineA * 255.0f) << 24) | (tb.color & 0x00FFFFFF);
                 VertexRendering.drawOutline(matrices, lineConsumer, tb.shape, offX, offY, offZ, argb, 1.5f);
             }
 
-            // 3. Smooth hardware-rendered 3D tracer line
             if (tracers) {
                 float tracerA = lineA > 0.005f ? lineA : 0.70f;
                 float endX = (float) (offX + (tb.bounds.minX + tb.bounds.maxX) * 0.5);
