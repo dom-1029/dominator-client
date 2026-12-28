@@ -20,7 +20,6 @@ import net.fabricmc.loader.api.FabricLoader;
 public final class DominatorConfig {
     // module switches
     public static boolean pvpEnabled = false;
-    public static boolean autoTotemEnabled = false;
     public static boolean humanizerEnabled = true;
     public static boolean detectorEnabled = true;
     public static boolean espEnabled = true;
@@ -41,11 +40,6 @@ public final class DominatorConfig {
     public static double pvpOnTargetRad = 0.10;
     public static double pvpCooldownPad = 1.08;
     public static boolean pvpSprintReset = true;
-
-    // auto totem
-    public static double totemDelayMs = 120;
-    public static boolean totemOnlyLow = false;
-    public static double totemHealth = 10.0;
 
     // humanizer
     public static double reactionMsMin = 140;
@@ -116,7 +110,7 @@ public final class DominatorConfig {
     // base finder
     public static int baseMinScore = 15;
 
-    // deepslate
+    // player bypass (stored under legacy deepslate keys for config compatibility)
     public static int dsMinScore = 15;
     public static int dsHideBelowY = 0;
     public static int dsMaxY = 16;
@@ -128,7 +122,6 @@ public final class DominatorConfig {
     public static final String[][] MODULES = {
         { "perfBoostEnabled", "FPS Boost", "0" },
         { "pvpEnabled", "PvP", "1" },
-        { "autoTotemEnabled", "Auto Totem", "1" },
         { "humanizerEnabled", "Humanizer", "0" },
         { "detectorEnabled", "Player Detector", "0" },
         { "espEnabled", "Player ESP", "0" },
@@ -137,7 +130,7 @@ public final class DominatorConfig {
         { "storageEspEnabled", "Storage ESP", "0" },
         { "blockEspEnabled", "Block ESP", "0" },
         { "baseFinderEnabled", "Stash Finder", "0" },
-        { "deepslateEnabled", "Deepslate Scanner", "0" }
+        { "deepslateEnabled", "Player Bypass", "0" }
     };
 
     private DominatorConfig() {}
