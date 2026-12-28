@@ -27,7 +27,6 @@ import net.minecraft.client.gl.RenderPipelines;
 import net.minecraft.client.render.Camera;
 import net.minecraft.client.render.LayeringTransform;
 import net.minecraft.client.render.RenderLayer;
-import net.minecraft.client.render.RenderLayers;
 import net.minecraft.client.render.RenderSetup;
 import net.minecraft.client.render.VertexConsumer;
 import net.minecraft.client.render.VertexConsumerProvider;
@@ -66,7 +65,7 @@ public final class WorldEsp {
 
     // Custom X-Ray RenderLayers (DepthTestFunction.NO_DEPTH_TEST) for Minecraft 1.21.11
     private static final RenderPipeline ESP_FILL_PIPELINE = RenderPipelines.register(
-        RenderPipeline.builder(RenderPipelines.DEBUG_FILLED_BOX_SNIPPET)
+        RenderPipeline.builder(RenderPipelines.POSITION_COLOR_SNIPPET)
             .withLocation(Identifier.of("dominator", "pipeline/esp_fill"))
             .withDepthTestFunction(DepthTestFunction.NO_DEPTH_TEST)
             .withDepthWrite(false)
@@ -82,7 +81,7 @@ public final class WorldEsp {
             .build()
     );
 
-    private static final RenderLayer ESP_FILL_LAYER = RenderLayers.of(
+    private static final RenderLayer ESP_FILL_LAYER = RenderLayer.of(
         "dominator_esp_fill",
         RenderSetup.builder(ESP_FILL_PIPELINE)
             .layeringTransform(LayeringTransform.VIEW_OFFSET_Z_LAYERING)
@@ -90,7 +89,7 @@ public final class WorldEsp {
             .build()
     );
 
-    private static final RenderLayer ESP_LINES_LAYER = RenderLayers.of(
+    private static final RenderLayer ESP_LINES_LAYER = RenderLayer.of(
         "dominator_esp_lines",
         RenderSetup.builder(ESP_LINES_PIPELINE)
             .layeringTransform(LayeringTransform.VIEW_OFFSET_Z_LAYERING)
