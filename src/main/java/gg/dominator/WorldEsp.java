@@ -8,6 +8,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.mojang.blaze3d.systems.RenderSystem;
+
+import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderContext;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.entity.BarrelBlockEntity;
@@ -19,8 +22,12 @@ import net.minecraft.block.entity.FurnaceBlockEntity;
 import net.minecraft.block.entity.HopperBlockEntity;
 import net.minecraft.block.entity.ShulkerBoxBlockEntity;
 import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.render.Camera;
+import net.minecraft.client.render.RenderLayers;
+import net.minecraft.client.render.VertexConsumer;
+import net.minecraft.client.render.VertexConsumerProvider;
+import net.minecraft.client.render.VertexRendering;
+import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.registry.Registries;
 import net.minecraft.util.Identifier;
@@ -29,9 +36,10 @@ import net.minecraft.util.math.Box;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.util.shape.VoxelShape;
+import net.minecraft.util.shape.VoxelShapes;
 import net.minecraft.world.chunk.ChunkSection;
 import net.minecraft.world.chunk.WorldChunk;
-import org.joml.Quaternionf;
+import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
 public final class WorldEsp {
@@ -39,9 +47,9 @@ public final class WorldEsp {
         final BlockPos pos;
         final Block block;
         final int color;
-        double minX, minY, minZ, maxX, maxY, maxZ;
-        // Flat array of world-space line segments: [x1, y1, z1, x2, y2, z2, ...]
-        float[] edges;
+        VoxelShape shape;
+        List<Box> boxes;
+        Box bounds;
         boolean ready;
 
         TrackedBlock(BlockPos pos, Block block, int color) {
@@ -58,9 +66,7 @@ public final class WorldEsp {
     private static String lastBlockSig = "";
     private static int tickCounter = 0;
 
-    private static final Vector3f VEC_A = new Vector3f();
-    private static final Vector3f VEC_B = new Vector3f();
-    private static final Quaternionf INV_ROT = new Quaternionf();
+    private static final Vector3f LOOK_VEC = new Vector3f();
 
     private WorldEsp() {}
 
@@ -177,53 +183,18 @@ public final class WorldEsp {
     }
 
     private static void cacheShape(ClientWorld world, TrackedBlock tb, BlockState state) {
-        VoxelShape shape = state.getOutlineShape(world, tb.pos);
-        Box b = shape.isEmpty() ? new Box(0, 0, 0, 1, 1, 1) : shape.getBoundingBox();
-
-        double bx = tb.pos.getX();
-        double by = tb.pos.getY();
-        double bz = tb.pos.getZ();
-
-        tb.minX = bx + b.minX;
-        tb.minY = by + b.minY;
-        tb.minZ = bz + b.minZ;
-        tb.maxX = bx + b.maxX;
-        tb.maxY = by + b.maxY;
-        tb.maxZ = bz + b.maxZ;
-
-        // Extract exact exterior edges of the VoxelShape (handles hoppers, chests, slabs, cauldrons, etc.)
-        List<Float> edgeList = new ArrayList<>(72);
-        if (shape.isEmpty()) {
-            addBoxEdges(edgeList, (float) tb.minX, (float) tb.minY, (float) tb.minZ,
-                    (float) tb.maxX, (float) tb.maxY, (float) tb.maxZ);
+        VoxelShape s = state.getOutlineShape(world, tb.pos);
+        if (s.isEmpty()) {
+            Box full = new Box(0, 0, 0, 1, 1, 1);
+            tb.shape = VoxelShapes.cuboid(full);
+            tb.boxes = List.of(full);
+            tb.bounds = full;
         } else {
-            shape.forEachEdge((x1, y1, z1, x2, y2, z2) -> {
-                edgeList.add((float) (bx + x1));
-                edgeList.add((float) (by + y1));
-                edgeList.add((float) (bz + z1));
-                edgeList.add((float) (bx + x2));
-                edgeList.add((float) (by + y2));
-                edgeList.add((float) (bz + z2));
-            });
+            tb.shape = s;
+            tb.boxes = s.getBoundingBoxes();
+            tb.bounds = s.getBoundingBox();
         }
-
-        float[] arr = new float[edgeList.size()];
-        for (int i = 0; i < arr.length; i++) {
-            arr[i] = edgeList.get(i);
-        }
-        tb.edges = arr;
         tb.ready = true;
-    }
-
-    private static void addBoxEdges(List<Float> out, float x1, float y1, float z1, float x2, float y2, float z2) {
-        float[][] segs = {
-            {x1, y1, z1, x2, y1, z1}, {x2, y1, z1, x2, y1, z2}, {x2, y1, z2, x1, y1, z2}, {x1, y1, z2, x1, y1, z1},
-            {x1, y2, z1, x2, y2, z1}, {x2, y2, z1, x2, y2, z2}, {x2, y2, z2, x1, y2, z2}, {x1, y2, z2, x1, y2, z1},
-            {x1, y1, z1, x1, y2, z1}, {x2, y1, z1, x2, y2, z1}, {x2, y1, z2, x2, y2, z2}, {x1, y1, z2, x1, y2, z2}
-        };
-        for (float[] s : segs) {
-            for (float v : s) out.add(v);
-        }
     }
 
     private static List<TrackedBlock> scanChunk(ClientWorld world, WorldChunk chunk) {
@@ -281,54 +252,64 @@ public final class WorldEsp {
         return 0;
     }
 
-    private static int toAlpha(double frac) {
-        return ((int) Math.round(Math.max(0.0, Math.min(1.0, frac)) * 255.0)) << 24;
+    private static float clampAlpha(double v) {
+        return (float) Math.max(0.0, Math.min(1.0, v));
     }
 
-    public static void renderHud(DrawContext ctx, float tickDelta) {
+    public static void renderWorld(WorldRenderContext context) {
         if (!DominatorConfig.storageEspEnabled && !DominatorConfig.blockEspEnabled) return;
+        if (STORAGE_CACHE.isEmpty() && CHUNK_CACHE.isEmpty()) return;
+
         MinecraftClient client = MinecraftClient.getInstance();
-        if (client.world == null || client.player == null || client.options.hudHidden) return;
+        if (client.world == null || client.player == null) return;
+
+        MatrixStack matrices = context.matrices();
+        VertexConsumerProvider consumers = context.consumers();
+        if (matrices == null || consumers == null) return;
 
         Camera camera = client.gameRenderer.getCamera();
         Vec3d camPos = camera.getCameraPos();
-        INV_ROT.set(camera.getRotation()).conjugate();
 
-        int winW = client.getWindow().getScaledWidth();
-        int winH = client.getWindow().getScaledHeight();
-        int centerX = winW / 2;
-        int centerY = winH / 2;
+        LOOK_VEC.set(0.0f, 0.0f, -1.0f);
+        camera.getRotation().transform(LOOK_VEC);
+        float startX = LOOK_VEC.x * 0.25f;
+        float startY = LOOK_VEC.y * 0.25f;
+        float startZ = LOOK_VEC.z * 0.25f;
 
-        float fov = client.gameRenderer.getFov(camera, tickDelta, true);
-        double tanY = Math.tan(Math.toRadians(fov * 0.5));
-        double tanX = tanY * ((double) winW / Math.max(1.0, (double) winH));
+        RenderSystem.disableDepthTest();
 
-        if (DominatorConfig.storageEspEnabled) {
-            int fillA = toAlpha(DominatorConfig.storageFillOpacity);
-            int lineA = toAlpha(DominatorConfig.storageOutlineOpacity);
+        VertexConsumer fillConsumer = consumers.getBuffer(RenderLayers.debugFilledBox());
+        VertexConsumer lineConsumer = consumers.getBuffer(RenderLayers.lines());
+
+        if (DominatorConfig.storageEspEnabled && !STORAGE_CACHE.isEmpty()) {
+            float fillA = clampAlpha(DominatorConfig.storageFillOpacity);
+            float lineA = clampAlpha(DominatorConfig.storageOutlineOpacity);
             double maxSq = DominatorConfig.storageEspRange * DominatorConfig.storageEspRange;
-            renderList(ctx, client.world, STORAGE_CACHE, camPos, tanX, tanY, winW, winH, centerX, centerY, maxSq, fillA, lineA, DominatorConfig.storageTracers);
+            renderList3D(matrices, fillConsumer, lineConsumer, client.world, STORAGE_CACHE,
+                    camPos, maxSq, fillA, lineA, DominatorConfig.storageTracers, startX, startY, startZ);
         }
 
-        if (DominatorConfig.blockEspEnabled) {
-            int fillA = toAlpha(DominatorConfig.blockFillOpacity);
-            int lineA = toAlpha(DominatorConfig.blockOutlineOpacity);
+        if (DominatorConfig.blockEspEnabled && !CHUNK_CACHE.isEmpty()) {
+            float fillA = clampAlpha(DominatorConfig.blockFillOpacity);
+            float lineA = clampAlpha(DominatorConfig.blockOutlineOpacity);
             double maxSq = DominatorConfig.blockEspRange * DominatorConfig.blockEspRange;
             for (List<TrackedBlock> list : CHUNK_CACHE.values()) {
-                renderList(ctx, client.world, list, camPos, tanX, tanY, winW, winH, centerX, centerY, maxSq, fillA, lineA, DominatorConfig.blockTracers);
+                renderList3D(matrices, fillConsumer, lineConsumer, client.world, list,
+                        camPos, maxSq, fillA, lineA, DominatorConfig.blockTracers, startX, startY, startZ);
             }
         }
+
+        if (consumers instanceof VertexConsumerProvider.Immediate immediate) {
+            immediate.draw();
+        }
+        RenderSystem.enableDepthTest();
     }
 
-    private static void renderList(DrawContext ctx, ClientWorld world, List<TrackedBlock> list,
-                                   Vec3d camPos, double tanX, double tanY, int winW, int winH,
-                                   int centerX, int centerY, double maxRangeSq,
-                                   int fillAlpha, int lineAlpha, boolean tracers) {
-        if (list.isEmpty() || (fillAlpha == 0 && lineAlpha == 0 && !tracers)) return;
-
-        float camX = (float) camPos.x;
-        float camY = (float) camPos.y;
-        float camZ = (float) camPos.z;
+    private static void renderList3D(MatrixStack matrices, VertexConsumer fillConsumer, VertexConsumer lineConsumer,
+                                     ClientWorld world, List<TrackedBlock> list, Vec3d camPos,
+                                     double maxRangeSq, float fillA, float lineA, boolean tracers,
+                                     float startX, float startY, float startZ) {
+        if (list.isEmpty() || (fillA <= 0.005f && lineA <= 0.005f && !tracers)) return;
 
         Iterator<TrackedBlock> it = list.iterator();
         while (it.hasNext()) {
@@ -339,114 +320,96 @@ public final class WorldEsp {
                 continue;
             }
             if (tb.pos.getSquaredDistance(camPos) > maxRangeSq) continue;
-            if (!tb.ready || tb.edges == null) cacheShape(world, tb, st);
+            if (!tb.ready) cacheShape(world, tb, st);
 
-            int rgb = tb.color & 0x00FFFFFF;
+            double offX = tb.pos.getX() - camPos.x;
+            double offY = tb.pos.getY() - camPos.y;
+            double offZ = tb.pos.getZ() - camPos.z;
 
-            // 1. Optional subtle translucent fill across the block's screen silhouette
-            if (fillAlpha != 0) {
-                float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE;
-                float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
-                boolean boxOk = true;
+            float r = ((tb.color >> 16) & 0xFF) / 255.0f;
+            float g = ((tb.color >> 8) & 0xFF) / 255.0f;
+            float b = (tb.color & 0xFF) / 255.0f;
 
-                for (int c = 0; c < 8; c++) {
-                    double wx = ((c & 1) != 0 ? tb.maxX : tb.minX) - camPos.x;
-                    double wy = ((c & 4) != 0 ? tb.maxY : tb.minY) - camPos.y;
-                    double wz = ((c & 2) != 0 ? tb.maxZ : tb.minZ) - camPos.z;
+            matrices.push();
 
-                    VEC_A.set((float) wx, (float) wy, (float) wz);
-                    INV_ROT.transform(VEC_A);
-
-                    if (VEC_A.z >= -0.25f) {
-                        boxOk = false;
-                        break;
-                    }
-
-                    double depth = -VEC_A.z;
-                    float sx = (float) (((VEC_A.x / (depth * tanX)) + 1.0) * 0.5 * winW);
-                    float sy = (float) ((1.0 - (VEC_A.y / (depth * tanY))) * 0.5 * winH);
-                    if (sx < minX) minX = sx;
-                    if (sx > maxX) maxX = sx;
-                    if (sy < minY) minY = sy;
-                    if (sy > maxY) maxY = sy;
-                }
-
-                if (boxOk && maxX >= 0 && minX <= winW && maxY >= 0 && minY <= winH) {
-                    int fx1 = Math.max(0, Math.round(minX));
-                    int fy1 = Math.max(0, Math.round(minY));
-                    int fx2 = Math.min(winW, Math.round(maxX));
-                    int fy2 = Math.min(winH, Math.round(maxY));
-                    if (fx2 > fx1 && fy2 > fy1) {
-                        ctx.fill(fx1, fy1, fx2, fy2, rgb | fillAlpha);
-                    }
+            // 1. True 3D filled VoxelShape (fills each exact sub-box of hoppers, chests, anvils, etc.)
+            if (fillA > 0.005f) {
+                Matrix4f mat = matrices.peek().getPositionMatrix();
+                for (int i = 0; i < tb.boxes.size(); i++) {
+                    Box box = tb.boxes.get(i);
+                    float x1 = (float) (offX + box.minX);
+                    float y1 = (float) (offY + box.minY);
+                    float z1 = (float) (offZ + box.minZ);
+                    float x2 = (float) (offX + box.maxX);
+                    float y2 = (float) (offY + box.maxY);
+                    float z2 = (float) (offZ + box.maxZ);
+                    emitFilledBox(mat, fillConsumer, x1, y1, z1, x2, y2, z2, r, g, b, fillA);
                 }
             }
 
-            // 2. Exact VoxelShape contour lines (surrounds hoppers, chests, slabs, etc. accurately)
-            if (lineAlpha != 0) {
-                int outCol = rgb | lineAlpha;
-                float[] edges = tb.edges;
-                for (int i = 0; i < edges.length; i += 6) {
-                    VEC_A.set(edges[i] - camX, edges[i + 1] - camY, edges[i + 2] - camZ);
-                    VEC_B.set(edges[i + 3] - camX, edges[i + 4] - camY, edges[i + 5] - camZ);
-                    INV_ROT.transform(VEC_A);
-                    INV_ROT.transform(VEC_B);
-
-                    if (VEC_A.z >= -0.25f || VEC_B.z >= -0.25f) continue;
-
-                    double dA = -VEC_A.z;
-                    double dB = -VEC_B.z;
-                    int x0 = (int) Math.round(((VEC_A.x / (dA * tanX)) + 1.0) * 0.5 * winW);
-                    int y0 = (int) Math.round((1.0 - (VEC_A.y / (dA * tanY))) * 0.5 * winH);
-                    int x1 = (int) Math.round(((VEC_B.x / (dB * tanX)) + 1.0) * 0.5 * winW);
-                    int y1 = (int) Math.round((1.0 - (VEC_B.y / (dB * tanY))) * 0.5 * winH);
-
-                    if ((x0 < 0 && x1 < 0) || (x0 >= winW && x1 >= winW) ||
-                        (y0 < 0 && y1 < 0) || (y0 >= winH && y1 >= winH)) {
-                        continue;
-                    }
-
-                    drawLineClipped(ctx, x0, y0, x1, y1, outCol, winW, winH);
-                }
+            // 2. Smooth hardware-rendered 3D VoxelShape outline
+            if (lineA > 0.005f) {
+                int argb = ((int) (lineA * 255.0f) << 24) | (tb.color & 0x00FFFFFF);
+                VertexRendering.drawOutline(matrices, lineConsumer, tb.shape, offX, offY, offZ, argb, 1.5f);
             }
 
-            // 3. Clean tracer to exact shape center
+            // 3. Smooth hardware-rendered 3D tracer line
             if (tracers) {
-                float mx = (float) ((tb.minX + tb.maxX) * 0.5 - camPos.x);
-                float my = (float) ((tb.minY + tb.maxY) * 0.5 - camPos.y);
-                float mz = (float) ((tb.minZ + tb.maxZ) * 0.5 - camPos.z);
-                VEC_A.set(mx, my, mz);
-                INV_ROT.transform(VEC_A);
+                float tracerA = lineA > 0.005f ? lineA : 0.70f;
+                float endX = (float) (offX + (tb.bounds.minX + tb.bounds.maxX) * 0.5);
+                float endY = (float) (offY + (tb.bounds.minY + tb.bounds.maxY) * 0.5);
+                float endZ = (float) (offZ + (tb.bounds.minZ + tb.bounds.maxZ) * 0.5);
 
-                if (VEC_A.z < -0.25f) {
-                    double depth = -VEC_A.z;
-                    int tx = (int) Math.round(((VEC_A.x / (depth * tanX)) + 1.0) * 0.5 * winW);
-                    int ty = (int) Math.round((1.0 - (VEC_A.y / (depth * tanY))) * 0.5 * winH);
-                    int tCol = rgb | (lineAlpha != 0 ? lineAlpha : 0x88000000);
-                    drawLineClipped(ctx, centerX, centerY, tx, ty, tCol, winW, winH);
+                float dx = endX - startX;
+                float dy = endY - startY;
+                float dz = endZ - startZ;
+                float len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+                if (len > 1e-4f) {
+                    float nx = dx / len;
+                    float ny = dy / len;
+                    float nz = dz / len;
+                    MatrixStack.Entry entry = matrices.peek();
+                    lineConsumer.vertex(entry, startX, startY, startZ).color(r, g, b, tracerA).normal(entry, nx, ny, nz).lineWidth(1.5f);
+                    lineConsumer.vertex(entry, endX, endY, endZ).color(r, g, b, tracerA).normal(entry, nx, ny, nz).lineWidth(1.5f);
                 }
             }
+
+            matrices.pop();
         }
     }
 
-    private static void drawLineClipped(DrawContext ctx, int x0, int y0, int x1, int y1, int color, int winW, int winH) {
-        // Clamp extreme off-screen endpoints to prevent long iteration loops
-        if (Math.abs(x0) > 4000 || Math.abs(y0) > 4000 || Math.abs(x1) > 4000 || Math.abs(y1) > 4000) return;
-
-        int dx = Math.abs(x1 - x0);
-        int dy = Math.abs(y1 - y0);
-        int sx = x0 < x1 ? 1 : -1;
-        int sy = y0 < y1 ? 1 : -1;
-        int err = dx - dy;
-
-        while (true) {
-            if (x0 >= 0 && x0 < winW && y0 >= 0 && y0 < winH) {
-                ctx.fill(x0, y0, x0 + 1, y0 + 1, color);
-            }
-            if (x0 == x1 && y0 == y1) break;
-            int e2 = err << 1;
-            if (e2 > -dy) { err -= dy; x0 += sx; }
-            if (e2 < dx) { err += dx; y0 += sy; }
-        }
+    private static void emitFilledBox(Matrix4f mat, VertexConsumer vc,
+                                      float x1, float y1, float z1, float x2, float y2, float z2,
+                                      float r, float g, float b, float a) {
+        // Bottom (-Y)
+        vc.vertex(mat, x1, y1, z1).color(r, g, b, a);
+        vc.vertex(mat, x2, y1, z1).color(r, g, b, a);
+        vc.vertex(mat, x2, y1, z2).color(r, g, b, a);
+        vc.vertex(mat, x1, y1, z2).color(r, g, b, a);
+        // Top (+Y)
+        vc.vertex(mat, x1, y2, z1).color(r, g, b, a);
+        vc.vertex(mat, x1, y2, z2).color(r, g, b, a);
+        vc.vertex(mat, x2, y2, z2).color(r, g, b, a);
+        vc.vertex(mat, x2, y2, z1).color(r, g, b, a);
+        // North (-Z)
+        vc.vertex(mat, x1, y1, z1).color(r, g, b, a);
+        vc.vertex(mat, x1, y2, z1).color(r, g, b, a);
+        vc.vertex(mat, x2, y2, z1).color(r, g, b, a);
+        vc.vertex(mat, x2, y1, z1).color(r, g, b, a);
+        // South (+Z)
+        vc.vertex(mat, x1, y1, z2).color(r, g, b, a);
+        vc.vertex(mat, x2, y1, z2).color(r, g, b, a);
+        vc.vertex(mat, x2, y2, z2).color(r, g, b, a);
+        vc.vertex(mat, x1, y2, z2).color(r, g, b, a);
+        // West (-X)
+        vc.vertex(mat, x1, y1, z1).color(r, g, b, a);
+        vc.vertex(mat, x1, y1, z2).color(r, g, b, a);
+        vc.vertex(mat, x1, y2, z2).color(r, g, b, a);
+        vc.vertex(mat, x1, y2, z1).color(r, g, b, a);
+        // East (+X)
+        vc.vertex(mat, x2, y1, z1).color(r, g, b, a);
+        vc.vertex(mat, x2, y2, z1).color(r, g, b, a);
+        vc.vertex(mat, x2, y2, z2).color(r, g, b, a);
+        vc.vertex(mat, x2, y1, z2).color(r, g, b, a);
     }
 }
