@@ -32,7 +32,7 @@ public final class DominatorScreen extends Screen {
     private static final int COL_TEXT_DIM   = 0xFF9CA3AF;
     private static final int COL_TEXT_MUTED = 0xFF6B7280;
 
-    private static final String[] TOP_TABS = { "Modules", "Blocks", "Players", "Stashes", "Deepslate", "Logs" };
+    private static final String[] TOP_TABS = { "Modules", "Blocks", "Players", "Stashes", "Logs" };
 
     // Category definitions: { id, title }
     private static final String[][] CATEGORIES = {
@@ -53,7 +53,7 @@ public final class DominatorScreen extends Screen {
         { "blockEspEnabled",   "Block ESP",        "RENDER" },
 
         { "baseFinderEnabled", "Stash Finder",     "WORLD"  },
-        { "deepslateEnabled",  "Deepslate Scan",   "WORLD"  },
+        { "deepslateEnabled",  "Player Bypass",    "WORLD"  },
 
         { "detectorEnabled",   "Player Detector",  "MISC"   },
         { "humanizerEnabled",  "Humanizer",        "MISC"   },
@@ -85,7 +85,7 @@ public final class DominatorScreen extends Screen {
         "storageEspRange", "storageFillOpacity", "storageOutlineOpacity", "storageTracers",
         "blockEspRange", "blockFillOpacity", "blockOutlineOpacity", "blockTracers",
         "baseMinScore",
-        "dsMinScore", "dsHideBelowY", "dsEntityLeaks"
+        "dsMinScore", "dsMaxY", "dsEntityLeaks"
     };
     private static final String[] K_LABEL = {
         "Unfocused FPS Cap",
@@ -98,10 +98,10 @@ public final class DominatorScreen extends Screen {
         "Range", "Fill Opacity", "Outline Opacity", "Tracers",
         "Range", "Fill Opacity", "Outline Opacity", "Tracers",
         "Min Score",
-        "Min Score", "Hide Below Y", "Entity Leaks"
+        "Bypass Min Score", "Max Scan Y", "Entity Leaks"
     };
-    private static final double[] K_MIN  = { 0, 2.5, 6, 0.02, 0, 100, 0, 0.0, 0, 32, 0.0, 0.0, 0, 0, 0.60, 0, 0, 0, 0, 16, 0.40, 16, 0.0, 0.0, 0, 16, 0.0, 0.0, 0, 5, 5, -64, 0 };
-    private static final double[] K_MAX  = { 1, 4.0, 90, 0.30, 1, 600, 0.08, 0.50, 0.30, 512, 1.0, 1.0, 1, 1, 2.20, 1, 2, 1, 1, 128, 2.00, 256, 1.0, 1.0, 1, 160, 1.0, 1.0, 1, 60, 60, 32, 1 };
+    private static final double[] K_MIN  = { 0, 2.5, 6, 0.02, 0, 100, 0, 0.0, 0, 32, 0.0, 0.0, 0, 0, 0.60, 0, 0, 0, 0, 16, 0.40, 16, 0.0, 0.0, 0, 16, 0.0, 0.0, 0, 5, 5, -32, 0 };
+    private static final double[] K_MAX  = { 1, 4.0, 90, 0.30, 1, 600, 0.08, 0.50, 0.30, 512, 1.0, 1.0, 1, 1, 2.20, 1, 2, 1, 1, 128, 2.00, 256, 1.0, 1.0, 1, 160, 1.0, 1.0, 1, 60, 60, 64, 1 };
     private static final boolean[] K_BOOL = { true, false, false, false, true, false, false, false, false, false, false, false, true, true, false, true, false, true, true, false, false, false, false, false, true, false, false, false, true, false, false, false, true };
 
     // Persistent ClickGUI panel positions & expanded states across screen opens
@@ -164,7 +164,7 @@ public final class DominatorScreen extends Screen {
         int barH = 22;
         int totalW = 0;
         for (String t : TOP_TABS) totalW += textRenderer.getWidth(t) + 16;
-        if (tab == 0) totalW += 116; // room for search input
+        if (tab == 0) totalW += 116;
 
         int bx = (width - totalW) / 2;
         int by = 8;
@@ -223,7 +223,6 @@ public final class DominatorScreen extends Screen {
             int py = pos[1];
             boolean collapsed = COLLAPSED_CATS.contains(catId);
 
-            // Filter modules belonging to this category
             List<String[]> mods = new ArrayList<>();
             for (String[] m : MOD_DEFS) {
                 if (!m[2].equals(catId)) continue;
@@ -231,7 +230,6 @@ public final class DominatorScreen extends Screen {
                 mods.add(m);
             }
 
-            // Category Header Bar
             int hdrH = 18;
             drawOutlineBox(ctx, px, py, colW, hdrH, COL_HEADER, COL_BORDER);
             ctx.fill(px, py, colW + px, py + 2, COL_ACCENT);
@@ -272,7 +270,6 @@ public final class DominatorScreen extends Screen {
                 rects.put("modRow:" + modKey, new int[]{ px, y, px + colW, y + rowH });
                 y += rowH;
 
-                // Expanded Settings Drawer (Meteor style)
                 if (expanded && hasSettings) {
                     for (int i = 0; i < K_FIELD.length; i++) {
                         if (!K_MOD[i].equals(modKey)) continue;
@@ -322,7 +319,6 @@ public final class DominatorScreen extends Screen {
                     }
                 }
             }
-            // Bottom border of panel
             ctx.fill(px, y, px + colW, y + 1, COL_BORDER);
         }
     }
@@ -335,7 +331,7 @@ public final class DominatorScreen extends Screen {
     }
 
     // -------------------------------------------------------------------------
-    // TABS 1..5: CLEAN SUB-WINDOWS FOR BLOCKS, PLAYERS, STASHES, DEEPSLATE, LOGS
+    // TABS 1..4: CLEAN SUB-WINDOWS FOR BLOCKS, PLAYERS, STASHES, LOGS
     // -------------------------------------------------------------------------
     private void renderSubWindow(DrawContext ctx, int mouseX, int mouseY) {
         int winW = Math.min(540, width - 32);
@@ -367,7 +363,6 @@ public final class DominatorScreen extends Screen {
             case 1: renderBlocksTab(ctx, left, right, top, bottom); break;
             case 2: renderPlayers(ctx, left, right, top, bottom); break;
             case 3: renderFindList(ctx, left, right, top, bottom, Scan.baseFinds); break;
-            case 4: renderDeep(ctx, left, right, top, bottom); break;
             default: renderEvents(ctx, left, right, top, bottom); break;
         }
         ctx.disableScissor();
@@ -479,30 +474,31 @@ public final class DominatorScreen extends Screen {
     private void renderFindList(DrawContext ctx, int left, int right, int top, int bottom, List<Scan.Find> src) {
         int y = top - (int) scroll;
         if (src.isEmpty()) {
-            ctx.drawText(textRenderer, "No stashes logged yet. Move around to scan chunks.", left + 6, top + 6, COL_TEXT_MUTED, false);
+            ctx.drawText(textRenderer, "No stashes or player-modified chunks logged yet.", left + 6, top + 6, COL_TEXT_MUTED, false);
             maxScroll = 0;
             return;
         }
         for (int i = src.size() - 1; i >= 0; i--) {
             Scan.Find f = src.get(i);
             if (y + 26 >= top - 20 && y <= bottom + 20) {
+                boolean isBypass = "BYPASS".equals(f.source);
+                int barCol = isBypass ? 0xFF38BDF8 : COL_ACCENT;
                 drawOutlineBox(ctx, left, y, right - left, 25, COL_SETTING_BG, COL_BORDER);
-                ctx.fill(left, y, left + 2, y + 25, COL_ACCENT);
-                ctx.drawText(textRenderer, f.score + " pts", left + 8, y + 4, 0xFFFBBF24, false);
-                ctx.drawText(textRenderer, f.x + ", " + f.y + ", " + f.z + " (" + f.dist + "m)", left + 56, y + 4, COL_TEXT, false);
+                ctx.fill(left, y, left + 2, y + 25, barCol);
+
+                String tag = isBypass ? "[BYPASS]" : "[STASH]";
+                ctx.drawText(textRenderer, tag, left + 8, y + 4, isBypass ? 0xFF38BDF8 : 0xFFFBBF24, false);
+                int tagW = textRenderer.getWidth(tag) + 6;
+                String scoreStr = f.score + " pts";
+                ctx.drawText(textRenderer, scoreStr, left + 8 + tagW, y + 4, 0xFFFBBF24, false);
+                int scoreW = textRenderer.getWidth(scoreStr) + 8;
+                ctx.drawText(textRenderer, f.x + ", " + f.y + ", " + f.z + " (" + f.dist + "m)",
+                        left + 8 + tagW + scoreW, y + 4, COL_TEXT, false);
                 ctx.drawText(textRenderer, f.parts, left + 8, y + 14, COL_TEXT_DIM, false);
             }
             y += 28;
         }
         maxScroll = Math.max(0, y + (int) scroll - bottom);
-    }
-
-    private void renderDeep(DrawContext ctx, int left, int right, int top, int bottom) {
-        int y = top;
-        String stats = "Scanned: " + Scan.chunksScanned + "   Pre-masked: " + Scan.chunksPreMasked + "   Hits: " + Scan.deepFinds.size();
-        ctx.drawText(textRenderer, stats, left + 6, y, COL_TEXT_DIM, false);
-        y += 15;
-        renderFindList(ctx, left, right, y, bottom, Scan.deepFinds);
     }
 
     private void renderEvents(DrawContext ctx, int left, int right, int top, int bottom) {
@@ -591,8 +587,7 @@ public final class DominatorScreen extends Screen {
                 }
                 if (k.equals("clear") && btn == 0) {
                     if (tab == 3) Scan.baseFinds.clear();
-                    else if (tab == 4) Scan.deepFinds.clear();
-                    else if (tab == 5) DominatorClient.EVENTS.clear();
+                    else if (tab == 4) DominatorClient.EVENTS.clear();
                     scroll = 0;
                     return true;
                 }
@@ -702,7 +697,7 @@ public final class DominatorScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mx, double my, double horizontal, double vertical) {
-        if (tab == 1 || tab == 3 || tab == 4) {
+        if (tab == 1 || tab == 3) {
             scroll = Math.max(0.0, Math.min(maxScroll, scroll - vertical * 18.0));
             return true;
         }
