@@ -333,7 +333,7 @@ public final class WorldEsp {
         VertexConsumer lineConsumer = consumers.getBuffer(ESP_LINES_LAYER);
 
         if (hasFlaggedChunks) {
-            renderFlaggedChunks3D(matrices, fillConsumer, lineConsumer, client.world, camPos);
+            renderFlaggedChunks3D(matrices, fillConsumer, lineConsumer, client.world, camPos, startX, startY, startZ);
         }
 
         if (DominatorConfig.storageEspEnabled && !STORAGE_CACHE.isEmpty()) {
@@ -362,7 +362,8 @@ public final class WorldEsp {
     }
 
     private static void renderFlaggedChunks3D(MatrixStack matrices, VertexConsumer fillConsumer, VertexConsumer lineConsumer,
-                                              ClientWorld world, Vec3d camPos) {
+                                              ClientWorld world, Vec3d camPos,
+                                              float startX, float startY, float startZ) {
         String currentDim = world.getRegistryKey().getValue().getPath();
         Matrix4f mat = matrices.peek().getPositionMatrix();
         MatrixStack.Entry entry = matrices.peek();
@@ -371,12 +372,12 @@ public final class WorldEsp {
         float minY = (float) (world.getBottomY() - camPos.y);
         float maxY = (float) (Math.max(world.getBottomY() + 16, DominatorConfig.dsMaxY) - camPos.y);
 
-        // Iterate newest-first so the most recent hit color wins if a chunk has multiple hits
         for (int i = Scan.baseFinds.size() - 1; i >= 0; i--) {
             Scan.Find f = Scan.baseFinds.get(i);
             if (!f.dim.isEmpty() && !f.dim.equals(currentDim)) continue;
 
-            boolean isBypass = "BYPASS".equals(f.source);
+            boolean isStasis = "STASIS".equals(f.source);
+            boolean isBypass = "BYPASS".equals(f.source) || isStasis;
             if (isBypass && !DominatorConfig.deepslateEnabled) continue;
             if (!isBypass && !DominatorConfig.baseFinderEnabled) continue;
 
@@ -388,7 +389,7 @@ public final class WorldEsp {
             double distSq = (centerX - camPos.x) * (centerX - camPos.x) + (centerZ - camPos.z) * (centerZ - camPos.z);
             if (distSq > 256.0 * 256.0) continue;
 
-            int color = isBypass ? 0x38BDF8 : 0xFBBF24;
+            int color = isStasis ? 0xEC4899 : (isBypass ? 0x38BDF8 : 0xFBBF24);
             float r = ((color >> 16) & 0xFF) / 255.0f;
             float g = ((color >> 8) & 0xFF) / 255.0f;
             float b = (color & 0xFF) / 255.0f;
@@ -398,15 +399,20 @@ public final class WorldEsp {
             float x2 = x1 + 16.0f;
             float z2 = z1 + 16.0f;
 
-            // Translucent 16x16 chunk column
             emitFilledBox(mat, fillConsumer, x1, minY, z1, x2, maxY, z2, r, g, b, 0.14f);
-
-            // Crisp chunk border wireframe
             drawWireBox(entry, lineConsumer, x1, minY, z1, x2, maxY, z2, r, g, b, 0.80f);
 
-            // Horizontal ring at the exact Y-level where the lead block was spotted
             float leadY = (float) (f.y - camPos.y);
             drawHorizontalRing(entry, lineConsumer, x1, leadY, z1, x2, z2, r, g, b, 0.95f);
+
+            if (isStasis) {
+                float bx1 = (float) (f.x - camPos.x);
+                float by1 = (float) (f.y - camPos.y);
+                float bz1 = (float) (f.z - camPos.z);
+                emitFilledBox(mat, fillConsumer, bx1, by1, bz1, bx1 + 1.0f, by1 + 1.0f, bz1 + 1.0f, r, g, b, 0.35f);
+                drawWireBox(entry, lineConsumer, bx1, by1, bz1, bx1 + 1.0f, by1 + 1.0f, bz1 + 1.0f, r, g, b, 1.0f);
+                emitLine(entry, lineConsumer, startX, startY, startZ, bx1 + 0.5f, by1 + 0.5f, bz1 + 0.5f, r, g, b, 0.85f);
+            }
         }
     }
 
