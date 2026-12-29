@@ -8,6 +8,9 @@
   "license": "MIT",
   "environment": "client",
   "accessWidener": "dominator.accesswidener",
+  "mixins": [
+    "dominator.mixins.json"
+  ],
   "entrypoints": { "client": ["gg.dominator.DominatorClient"] },
   "depends": {
     "fabricloader": ">=0.16.0",
