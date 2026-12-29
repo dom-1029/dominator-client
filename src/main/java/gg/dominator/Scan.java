@@ -42,7 +42,7 @@ public final class Scan {
     public static final List<Find> baseFinds = new ArrayList<>();
     public static int chunksScanned, chunksPreMasked, shadowHits, leakHits, paintFloods;
 
-    private static final Deque<Long> scanQueue = new ArrayDeque<>(128);
+    private static final Deque<Long> scanQueue = new ArrayDeque<>(32);
     private static final Set<BlockPos> stasisFlagged = ConcurrentHashMap.newKeySet();
     private static final Map<BlockPos, Integer> bubbleCounts = new ConcurrentHashMap<>();
 
@@ -189,7 +189,7 @@ public final class Scan {
     public static void onChunkLoad(ClientWorld world, WorldChunk chunk) {
         if (world == null || chunk == null) return;
         if (!DominatorConfig.baseFinderEnabled && !DominatorConfig.deepslateEnabled) return;
-        if (scanQueue.size() < 128) {
+        if (scanQueue.size() < 32) {
             scanQueue.addLast(chunk.getPos().toLong());
         }
     }
@@ -375,7 +375,7 @@ public final class Scan {
                 bubbleCounts.clear();
             }
 
-            int budget = PerfBoost.scanBudget();
+            int budget = Math.min(1, PerfBoost.scanBudget());
             int processed = 0;
             while (!scanQueue.isEmpty() && processed < budget) {
                 Long key = scanQueue.pollFirst();
