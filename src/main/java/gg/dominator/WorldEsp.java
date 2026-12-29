@@ -306,7 +306,8 @@ public final class WorldEsp {
     }
 
     public static void renderWorld(WorldRenderContext context) {
-        if (!DominatorConfig.storageEspEnabled && !DominatorConfig.blockEspEnabled && !DominatorConfig.espEnabled) return;
+        boolean hasFlaggedChunks = (DominatorConfig.deepslateEnabled || DominatorConfig.baseFinderEnabled) && !Scan.baseFinds.isEmpty();
+        if (!DominatorConfig.storageEspEnabled && !DominatorConfig.blockEspEnabled && !DominatorConfig.espEnabled && !hasFlaggedChunks) return;
 
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.world == null || client.player == null) return;
@@ -331,6 +332,10 @@ public final class WorldEsp {
         VertexConsumer fillConsumer = consumers.getBuffer(ESP_FILL_LAYER);
         VertexConsumer lineConsumer = consumers.getBuffer(ESP_LINES_LAYER);
 
+        if (hasFlaggedChunks) {
+            renderFlaggedChunks3D(matrices, fillConsumer, lineConsumer, client.world, camPos);
+        }
+
         if (DominatorConfig.storageEspEnabled && !STORAGE_CACHE.isEmpty()) {
             float fillA = clampAlpha(DominatorConfig.storageFillOpacity);
             float lineA = clampAlpha(DominatorConfig.storageOutlineOpacity);
@@ -354,6 +359,88 @@ public final class WorldEsp {
         if (DominatorConfig.espEnabled) {
             renderPlayers3D(matrices, fillConsumer, lineConsumer, client, camPos, tickDelta, startX, startY, startZ);
         }
+    }
+
+    private static void renderFlaggedChunks3D(MatrixStack matrices, VertexConsumer fillConsumer, VertexConsumer lineConsumer,
+                                              ClientWorld world, Vec3d camPos) {
+        String currentDim = world.getRegistryKey().getValue().getPath();
+        Matrix4f mat = matrices.peek().getPositionMatrix();
+        MatrixStack.Entry entry = matrices.peek();
+        Set<Long> drawnChunks = new HashSet<>();
+
+        float minY = (float) (world.getBottomY() - camPos.y);
+        float maxY = (float) (Math.max(world.getBottomY() + 16, DominatorConfig.dsMaxY) - camPos.y);
+
+        // Iterate newest-first so the most recent hit color wins if a chunk has multiple hits
+        for (int i = Scan.baseFinds.size() - 1; i >= 0; i--) {
+            Scan.Find f = Scan.baseFinds.get(i);
+            if (!f.dim.isEmpty() && !f.dim.equals(currentDim)) continue;
+
+            boolean isBypass = "BYPASS".equals(f.source);
+            if (isBypass && !DominatorConfig.deepslateEnabled) continue;
+            if (!isBypass && !DominatorConfig.baseFinderEnabled) continue;
+
+            long key = ChunkPos.toLong(f.cx, f.cz);
+            if (!drawnChunks.add(key)) continue;
+
+            double centerX = (f.cx << 4) + 8.0;
+            double centerZ = (f.cz << 4) + 8.0;
+            double distSq = (centerX - camPos.x) * (centerX - camPos.x) + (centerZ - camPos.z) * (centerZ - camPos.z);
+            if (distSq > 256.0 * 256.0) continue;
+
+            int color = isBypass ? 0x38BDF8 : 0xFBBF24;
+            float r = ((color >> 16) & 0xFF) / 255.0f;
+            float g = ((color >> 8) & 0xFF) / 255.0f;
+            float b = (color & 0xFF) / 255.0f;
+
+            float x1 = (float) ((f.cx << 4) - camPos.x);
+            float z1 = (float) ((f.cz << 4) - camPos.z);
+            float x2 = x1 + 16.0f;
+            float z2 = z1 + 16.0f;
+
+            // Translucent 16x16 chunk column
+            emitFilledBox(mat, fillConsumer, x1, minY, z1, x2, maxY, z2, r, g, b, 0.14f);
+
+            // Crisp chunk border wireframe
+            drawWireBox(entry, lineConsumer, x1, minY, z1, x2, maxY, z2, r, g, b, 0.80f);
+
+            // Horizontal ring at the exact Y-level where the lead block was spotted
+            float leadY = (float) (f.y - camPos.y);
+            drawHorizontalRing(entry, lineConsumer, x1, leadY, z1, x2, z2, r, g, b, 0.95f);
+        }
+    }
+
+    private static void drawWireBox(MatrixStack.Entry entry, VertexConsumer vc,
+                                    float x1, float y1, float z1, float x2, float y2, float z2,
+                                    float r, float g, float b, float a) {
+        drawHorizontalRing(entry, vc, x1, y1, z1, x2, z2, r, g, b, a);
+        drawHorizontalRing(entry, vc, x1, y2, z1, x2, z2, r, g, b, a);
+        emitLine(entry, vc, x1, y1, z1, x1, y2, z1, r, g, b, a);
+        emitLine(entry, vc, x2, y1, z1, x2, y2, z1, r, g, b, a);
+        emitLine(entry, vc, x2, y1, z2, x2, y2, z2, r, g, b, a);
+        emitLine(entry, vc, x1, y1, z2, x1, y2, z2, r, g, b, a);
+    }
+
+    private static void drawHorizontalRing(MatrixStack.Entry entry, VertexConsumer vc,
+                                           float x1, float y, float z1, float x2, float z2,
+                                           float r, float g, float b, float a) {
+        emitLine(entry, vc, x1, y, z1, x2, y, z1, r, g, b, a);
+        emitLine(entry, vc, x2, y, z1, x2, y, z2, r, g, b, a);
+        emitLine(entry, vc, x2, y, z2, x1, y, z2, r, g, b, a);
+        emitLine(entry, vc, x1, y, z2, x1, y, z1, r, g, b, a);
+    }
+
+    private static void emitLine(MatrixStack.Entry entry, VertexConsumer vc,
+                                 float x1, float y1, float z1, float x2, float y2, float z2,
+                                 float r, float g, float b, float a) {
+        float dx = x2 - x1;
+        float dy = y2 - y1;
+        float dz = z2 - z1;
+        float len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (len <= 1e-4f) return;
+        float inv = 1.0f / len;
+        vc.vertex(entry, x1, y1, z1).color(r, g, b, a).normal(entry, dx * inv, dy * inv, dz * inv).lineWidth(1.5f);
+        vc.vertex(entry, x2, y2, z2).color(r, g, b, a).normal(entry, dx * inv, dy * inv, dz * inv).lineWidth(1.5f);
     }
 
     private static void renderPlayers3D(MatrixStack matrices, VertexConsumer fillConsumer, VertexConsumer lineConsumer,
