@@ -52,8 +52,6 @@ public final class WorldEsp {
         final BlockPos pos;
         final Block block;
         final int color;
-        VoxelShape shape;
-        List<Box> boxes;
         Box bounds;
         boolean ready;
 
@@ -101,9 +99,11 @@ public final class WorldEsp {
     private static final Set<Long> DIRTY_CHUNKS = new HashSet<>();
     private static final Set<Block> ACTIVE_BLOCKS = new HashSet<>();
     private static final List<TrackedBlock> STORAGE_CACHE = new ArrayList<>();
+    private static final Set<Long> DRAWN_CHUNKS_SCRATCH = new HashSet<>();
     private static String lastBlockSig = "";
     private static int tickCounter = 0;
 
+    private static final Box FULL_BOX = new Box(0, 0, 0, 1, 1, 1);
     private static final Vector3f LOOK_VEC = new Vector3f();
     private static final VoxelShape PLAYER_SHAPE = VoxelShapes.cuboid(0.0, 0.0, 0.0, 0.6, 1.8, 0.6);
 
@@ -148,10 +148,10 @@ public final class WorldEsp {
         int pChunkZ = client.player.getBlockZ() >> 4;
 
         if (DominatorConfig.storageEspEnabled) {
-            if (tickCounter % 15 == 0 || STORAGE_CACHE.isEmpty()) {
+            if (tickCounter % 20 == 0 || STORAGE_CACHE.isEmpty()) {
                 STORAGE_CACHE.clear();
                 double maxRangeSq = DominatorConfig.storageEspRange * DominatorConfig.storageEspRange;
-                int cRad = Math.max(2, (int) Math.ceil(DominatorConfig.storageEspRange / 16.0));
+                int cRad = Math.min(8, Math.max(2, (int) Math.ceil(DominatorConfig.storageEspRange / 16.0)));
                 Vec3d pPos = client.player.getEntityPos();
 
                 outer:
@@ -172,13 +172,13 @@ public final class WorldEsp {
                             if (state.isAir()) continue;
 
                             TrackedBlock tb = new TrackedBlock(bp, state.getBlock(), col);
-                            cacheShape(client.world, tb, state);
+                            cacheBounds(client.world, tb, state);
                             STORAGE_CACHE.add(tb);
-                            if (STORAGE_CACHE.size() >= 350) break outer;
+                            if (STORAGE_CACHE.size() >= 200) break outer;
                         }
                     }
                 }
-            } else {
+            } else if (tickCounter % 5 == 0) {
                 STORAGE_CACHE.removeIf(tb -> client.world.getBlockState(tb.pos).getBlock() != tb.block);
             }
         } else if (!STORAGE_CACHE.isEmpty()) {
@@ -196,53 +196,46 @@ public final class WorldEsp {
             return;
         }
 
-        for (List<TrackedBlock> list : CHUNK_CACHE.values()) {
-            list.removeIf(tb -> client.world.getBlockState(tb.pos).getBlock() != tb.block);
+        if (tickCounter % 10 == 0) {
+            for (List<TrackedBlock> list : CHUNK_CACHE.values()) {
+                list.removeIf(tb -> client.world.getBlockState(tb.pos).getBlock() != tb.block);
+            }
         }
 
-        int chunkRadius = Math.max(2, (int) Math.ceil(DominatorConfig.blockEspRange / 16.0));
+        int chunkRadius = Math.min(6, Math.max(2, (int) Math.ceil(DominatorConfig.blockEspRange / 16.0)));
 
-        if (tickCounter % 15 == 0) {
+        if (tickCounter % 20 == 0) {
             for (int dx = -chunkRadius; dx <= chunkRadius; dx++) {
                 for (int dz = -chunkRadius; dz <= chunkRadius; dz++) {
                     long key = ChunkPos.toLong(pChunkX + dx, pChunkZ + dz);
-                    if (!CHUNK_CACHE.containsKey(key) || (Math.abs(dx) <= 1 && Math.abs(dz) <= 1 && tickCounter % 30 == 0)) {
+                    if (!CHUNK_CACHE.containsKey(key)) {
                         DIRTY_CHUNKS.add(key);
                     }
                 }
             }
             CHUNK_CACHE.keySet().removeIf(k ->
-                Math.abs(ChunkPos.getPackedX(k) - pChunkX) > chunkRadius + 2 ||
-                Math.abs(ChunkPos.getPackedZ(k) - pChunkZ) > chunkRadius + 2
+                Math.abs(ChunkPos.getPackedX(k) - pChunkX) > chunkRadius + 1 ||
+                Math.abs(ChunkPos.getPackedZ(k) - pChunkZ) > chunkRadius + 1
             );
         }
 
-        int scanned = 0;
+        // Scan at most 1 chunk per tick so frame rate never spikes
         Iterator<Long> dirtyIt = DIRTY_CHUNKS.iterator();
-        while (dirtyIt.hasNext() && scanned < 2) {
+        if (dirtyIt.hasNext()) {
             long key = dirtyIt.next();
             dirtyIt.remove();
             WorldChunk chunk = client.world.getChunkManager().getWorldChunk(
                 ChunkPos.getPackedX(key), ChunkPos.getPackedZ(key)
             );
-            if (chunk == null || chunk.isEmpty()) continue;
-            CHUNK_CACHE.put(key, scanChunk(client.world, chunk));
-            scanned++;
+            if (chunk != null && !chunk.isEmpty()) {
+                CHUNK_CACHE.put(key, scanChunk(client.world, chunk));
+            }
         }
     }
 
-    private static void cacheShape(ClientWorld world, TrackedBlock tb, BlockState state) {
+    private static void cacheBounds(ClientWorld world, TrackedBlock tb, BlockState state) {
         VoxelShape s = state.getOutlineShape(world, tb.pos);
-        if (s.isEmpty()) {
-            Box full = new Box(0, 0, 0, 1, 1, 1);
-            tb.shape = VoxelShapes.cuboid(full);
-            tb.boxes = List.of(full);
-            tb.bounds = full;
-        } else {
-            tb.shape = s;
-            tb.boxes = s.getBoundingBoxes();
-            tb.bounds = s.getBoundingBox();
-        }
+        tb.bounds = s.isEmpty() ? FULL_BOX : s.getBoundingBox();
         tb.ready = true;
     }
 
@@ -266,9 +259,10 @@ public final class WorldEsp {
                         Block b = st.getBlock();
                         if (ACTIVE_BLOCKS.contains(b)) {
                             TrackedBlock tb = new TrackedBlock(new BlockPos(cx + x, baseY + sy, cz + z), b, colorForBlock(b));
-                            cacheShape(world, tb, st);
+                            tb.bounds = FULL_BOX;
+                            tb.ready = true;
                             list.add(tb);
-                            if (list.size() >= 250) return list;
+                            if (list.size() >= 120) return list;
                         }
                     }
                 }
@@ -367,7 +361,7 @@ public final class WorldEsp {
         String currentDim = world.getRegistryKey().getValue().getPath();
         Matrix4f mat = matrices.peek().getPositionMatrix();
         MatrixStack.Entry entry = matrices.peek();
-        Set<Long> drawnChunks = new HashSet<>();
+        DRAWN_CHUNKS_SCRATCH.clear();
 
         float minY = (float) (world.getBottomY() - camPos.y);
         float maxY = (float) (Math.max(world.getBottomY() + 16, DominatorConfig.dsMaxY) - camPos.y);
@@ -382,7 +376,7 @@ public final class WorldEsp {
             if (!isBypass && !DominatorConfig.baseFinderEnabled) continue;
 
             long key = ChunkPos.toLong(f.cx, f.cz);
-            if (!drawnChunks.add(key)) continue;
+            if (!DRAWN_CHUNKS_SCRATCH.add(key)) continue;
 
             double centerX = (f.cx << 4) + 8.0;
             double centerZ = (f.cz << 4) + 8.0;
@@ -541,28 +535,28 @@ public final class WorldEsp {
             float g = ((tb.color >> 8) & 0xFF) / 255.0f;
             float b = (tb.color & 0xFF) / 255.0f;
 
+            Box box = tb.bounds;
+            float x1 = (float) (offX + box.minX);
+            float y1 = (float) (offY + box.minY);
+            float z1 = (float) (offZ + box.minZ);
+            float x2 = (float) (offX + box.maxX);
+            float y2 = (float) (offY + box.maxY);
+            float z2 = (float) (offZ + box.maxZ);
+
             if (inView) {
                 if (fillA > 0.005f) {
-                    for (int i = 0; i < tb.boxes.size(); i++) {
-                        Box box = tb.boxes.get(i);
-                        emitFilledBox(mat, fillConsumer,
-                                (float) (offX + box.minX), (float) (offY + box.minY), (float) (offZ + box.minZ),
-                                (float) (offX + box.maxX), (float) (offY + box.maxY), (float) (offZ + box.maxZ),
-                                r, g, b, fillA);
-                    }
+                    emitFilledBox(mat, fillConsumer, x1, y1, z1, x2, y2, z2, r, g, b, fillA);
                 }
-
                 if (lineA > 0.005f) {
-                    int argb = ((int) (lineA * 255.0f) << 24) | (tb.color & 0x00FFFFFF);
-                    VertexRendering.drawOutline(matrices, lineConsumer, tb.shape, offX, offY, offZ, argb, 1.5f);
+                    drawWireBox(entry, lineConsumer, x1, y1, z1, x2, y2, z2, r, g, b, lineA);
                 }
             }
 
             if (tracers) {
                 float tracerA = lineA > 0.005f ? lineA : 0.70f;
-                float endX = (float) (offX + (tb.bounds.minX + tb.bounds.maxX) * 0.5);
-                float endY = (float) (offY + (tb.bounds.minY + tb.bounds.maxY) * 0.5);
-                float endZ = (float) (offZ + (tb.bounds.minZ + tb.bounds.maxZ) * 0.5);
+                float endX = (x1 + x2) * 0.5f;
+                float endY = (y1 + y2) * 0.5f;
+                float endZ = (z1 + z2) * 0.5f;
 
                 float dx = endX - startX;
                 float dy = endY - startY;
