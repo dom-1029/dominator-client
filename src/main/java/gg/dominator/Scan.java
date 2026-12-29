@@ -8,6 +8,8 @@ import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
@@ -15,8 +17,15 @@ import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityType;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.entity.projectile.thrown.EnderPearlEntity;
+import net.minecraft.network.packet.s2c.play.EntitySpawnS2CPacket;
+import net.minecraft.network.packet.s2c.play.ParticleS2CPacket;
+import net.minecraft.network.packet.s2c.play.PlaySoundS2CPacket;
+import net.minecraft.particle.ParticleTypes;
 import net.minecraft.registry.Registries;
+import net.minecraft.sound.SoundEvents;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.chunk.ChunkSection;
@@ -33,8 +42,9 @@ public final class Scan {
     public static final List<Find> baseFinds = new ArrayList<>();
     public static int chunksScanned, chunksPreMasked, shadowHits, leakHits, paintFloods;
 
-    // Store packed chunk coords instead of live WorldChunk refs so unloaded chunks are GC'd cleanly
     private static final Deque<Long> scanQueue = new ArrayDeque<>(128);
+    private static final Set<BlockPos> stasisFlagged = ConcurrentHashMap.newKeySet();
+    private static final Map<BlockPos, Integer> bubbleCounts = new ConcurrentHashMap<>();
 
     private static final String[][] STASH_RULES = {
         { "shulker_box", "8" }, { "ender_chest", "5" }, { "chest", "3" }, { "barrel", "3" },
@@ -43,8 +53,6 @@ public final class Scan {
         { "anvil", "2" }, { "player_head", "3" }
     };
 
-    // Player-crafted / unnatural underground blocks that indicate a player-modified chunk
-    // even after chests and shulkers have been removed (Glazed Player Bypass style)
     private static final String[][] BYPASS_RULES = {
         { "crafting_table", "4" }, { "furnace", "3" }, { "smoker", "3" }, { "blast_furnace", "3" },
         { "smithing_table", "3" }, { "grindstone", "3" }, { "stonecutter", "3" }, { "loom", "3" },
@@ -94,6 +102,55 @@ public final class Scan {
 
     static void fail(Throwable t) {
         if (errors++ < 3) DominatorClient.log("scan error: " + t);
+    }
+
+    public static void onPacketReceive(Object packet) {
+        if (!DominatorConfig.deepslateEnabled || !DominatorConfig.dsEntityLeaks) return;
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client.world == null || client.player == null) return;
+
+        int maxY = DominatorConfig.dsMaxY;
+
+        if (packet instanceof EntitySpawnS2CPacket spawn) {
+            if (spawn.getEntityType() == EntityType.ENDER_PEARL) {
+                BlockPos pos = BlockPos.ofFloored(spawn.getX(), spawn.getY(), spawn.getZ());
+                flagStasis(client, pos, "Ender Pearl", 25);
+            }
+        } else if (packet instanceof ParticleS2CPacket particle) {
+            if (particle.getY() <= maxY && particle.getParameters().getType() == ParticleTypes.BUBBLE_COLUMN_UP) {
+                BlockPos pos = BlockPos.ofFloored(particle.getX(), particle.getY(), particle.getZ());
+                int count = bubbleCounts.merge(pos, 1, Integer::sum);
+                if (count >= 8) {
+                    flagStasis(client, pos, "Bubble Column", 18);
+                }
+            }
+        } else if (packet instanceof PlaySoundS2CPacket sound) {
+            if (sound.getY() <= maxY && sound.getSound().value() == SoundEvents.BLOCK_BUBBLE_COLUMN_UPWARDS_AMBIENT) {
+                BlockPos pos = BlockPos.ofFloored(sound.getX(), sound.getY(), sound.getZ());
+                flagStasis(client, pos, "Bubble Sound", 16);
+            }
+        }
+    }
+
+    private static void flagStasis(MinecraftClient client, BlockPos pos, String label, int score) {
+        if (!stasisFlagged.add(pos)) return;
+        client.execute(() -> {
+            if (client.world == null) return;
+            String dim = client.world.getRegistryKey().getValue().toString();
+            int cx = pos.getX() >> 4;
+            int cz = pos.getZ() >> 4;
+            Map<String, Integer> parts = new HashMap<>();
+            parts.put(label, 1);
+
+            Find f = build(client, dim, cx, cz, score, "STASIS", parts,
+                    new int[]{ pos.getX(), pos.getY(), pos.getZ() }, true);
+            baseFinds.add(f);
+            if (baseFinds.size() > 100) baseFinds.remove(0);
+
+            leakHits++;
+            shadowHits++;
+            DominatorClient.log("Stasis (" + label + ") @ " + pos.getX() + ", " + pos.getY() + ", " + pos.getZ());
+        });
     }
 
     private static void ensureTables() {
@@ -150,7 +207,7 @@ public final class Scan {
         int bottom = world.getBottomY();
         int hideY = DominatorConfig.dsHideBelowY;
         int maxY = DominatorConfig.dsMaxY;
-        boolean pb = DominatorConfig.deepslateEnabled; // Player Bypass toggle
+        boolean pb = DominatorConfig.deepslateEnabled;
         boolean bf = DominatorConfig.baseFinderEnabled;
         int yTop = bf ? (bottom + world.getHeight() - 1) : Math.max(maxY, hideY);
 
@@ -309,7 +366,13 @@ public final class Scan {
                 scanQueue.clear();
                 pending.clear();
                 entityLeaks.clear();
+                stasisFlagged.clear();
+                bubbleCounts.clear();
                 return;
+            }
+
+            if (tickCounter % 100 == 0) {
+                bubbleCounts.clear();
             }
 
             int budget = PerfBoost.scanBudget();
@@ -326,7 +389,7 @@ public final class Scan {
             }
 
             if (DominatorConfig.deepslateEnabled && DominatorConfig.dsLeaks
-                    && DominatorConfig.dsEntityLeaks && tickCounter % 40 == 0) {
+                    && DominatorConfig.dsEntityLeaks && tickCounter % 20 == 0) {
                 refreshEntityLeaks(client);
             }
             if (pending.isEmpty()) return;
@@ -349,7 +412,11 @@ public final class Scan {
         ClientWorld w = client.world;
         int maxY = DominatorConfig.dsMaxY;
         for (Entity e : w.getEntities()) {
-            if (e == client.player || e.getY() > maxY) continue;
+            if (e == client.player) continue;
+            if (e instanceof EnderPearlEntity) {
+                flagStasis(client, e.getBlockPos(), "Ender Pearl", 25);
+            }
+            if (e.getY() > maxY) continue;
             long key = ChunkPos.toLong(e.getBlockX() >> 4, e.getBlockZ() >> 4);
             int add = e instanceof PlayerEntity ? 4 : 2;
             Integer cur = entityLeaks.get(key);
