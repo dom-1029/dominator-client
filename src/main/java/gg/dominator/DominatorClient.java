@@ -30,7 +30,6 @@ public class DominatorClient implements ClientModInitializer {
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             PerfBoost.onTick(client);
-            AutoTotem.onTick(client);
             while (menuKey.wasPressed()) {
                 if (client.currentScreen == null) client.setScreen(new DominatorScreen());
             }
