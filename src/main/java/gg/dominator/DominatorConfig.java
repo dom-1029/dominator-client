@@ -30,6 +30,7 @@ public final class DominatorConfig {
     public static boolean baseFinderEnabled = true;
     public static boolean deepslateEnabled = true;
     public static boolean soundRadarEnabled = true;
+    public static boolean chatAlerts = true;
     public static boolean perfBoostEnabled = true;
 
     // performance
@@ -134,7 +135,8 @@ public final class DominatorConfig {
         { "blockEspEnabled", "Block ESP", "0" },
         { "baseFinderEnabled", "Stash Finder", "0" },
         { "deepslateEnabled", "Player Bypass", "0" },
-        { "soundRadarEnabled", "Sound Radar", "0" }
+        { "soundRadarEnabled", "Sound Radar", "0" },
+        { "chatAlerts", "Chat Alerts", "0" }
     };
 
     private DominatorConfig() {}
