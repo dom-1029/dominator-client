@@ -29,6 +29,7 @@ public final class DominatorConfig {
     public static boolean blockEspEnabled = false;
     public static boolean baseFinderEnabled = true;
     public static boolean deepslateEnabled = true;
+    public static boolean soundRadarEnabled = true;
     public static boolean perfBoostEnabled = true;
 
     // performance
@@ -110,13 +111,15 @@ public final class DominatorConfig {
     // base finder
     public static int baseMinScore = 15;
 
-    // player bypass (stored under legacy deepslate keys for config compatibility)
+    // player bypass & sound/stasis radar
     public static int dsMinScore = 15;
     public static int dsHideBelowY = 0;
     public static int dsMaxY = 16;
     public static boolean dsShadow = true;
     public static boolean dsLeaks = true;
     public static boolean dsEntityLeaks = true;
+    public static int soundThreshold = 6;
+    public static String discordWebhookUrl = "";
 
     // { field, title, risky }
     public static final String[][] MODULES = {
@@ -130,7 +133,8 @@ public final class DominatorConfig {
         { "storageEspEnabled", "Storage ESP", "0" },
         { "blockEspEnabled", "Block ESP", "0" },
         { "baseFinderEnabled", "Stash Finder", "0" },
-        { "deepslateEnabled", "Player Bypass", "0" }
+        { "deepslateEnabled", "Player Bypass", "0" },
+        { "soundRadarEnabled", "Sound Radar", "0" }
     };
 
     private DominatorConfig() {}
@@ -193,6 +197,7 @@ public final class DominatorConfig {
                 if (t == boolean.class) o.addProperty(f.getName(), f.getBoolean(null));
                 else if (t == int.class) o.addProperty(f.getName(), f.getInt(null));
                 else if (t == double.class) o.addProperty(f.getName(), f.getDouble(null));
+                else if (t == String.class) o.addProperty(f.getName(), (String) f.get(null));
             }
             JsonArray presets = new JsonArray();
             for (String s : PRESET_ESP_BLOCKS) presets.add(s);
@@ -218,6 +223,7 @@ public final class DominatorConfig {
                 if (t == boolean.class) f.setBoolean(null, o.get(f.getName()).getAsBoolean());
                 else if (t == int.class) f.setInt(null, o.get(f.getName()).getAsInt());
                 else if (t == double.class) f.setDouble(null, o.get(f.getName()).getAsDouble());
+                else if (t == String.class) f.set(null, o.get(f.getName()).getAsString());
             }
             if (o.has("presetEspBlocks")) {
                 PRESET_ESP_BLOCKS.clear();
