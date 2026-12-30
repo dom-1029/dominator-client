@@ -112,7 +112,7 @@ public final class Scan {
         soundFlagged.clear();
         bubbleCounts.clear();
         soundCounts.clear();
-        DominatorClient.log("Cleared all flagged finds and waypoints.");
+        DominatorClient.chat("Radar", "Cleared all flagged finds and waypoints.");
     }
 
     public static void onPacketReceive(Object packet) {
@@ -188,7 +188,7 @@ public final class Scan {
             leakHits++;
             shadowHits++;
             WebhookAlert.sendFind(f);
-            DominatorClient.log("Stasis/Radar (" + label + ") @ " + pos.getX() + ", " + pos.getY() + ", " + pos.getZ());
+            DominatorClient.chatFind("StasisRadar", "Flagged " + label, pos.getX(), pos.getY(), pos.getZ(), score + " pts");
         });
     }
 
@@ -340,7 +340,7 @@ public final class Scan {
             baseFinds.add(f);
             if (baseFinds.size() > 100) baseFinds.remove(0);
             WebhookAlert.sendFind(f);
-            DominatorClient.log("Stash (" + baseScore + " pts) @ " + baseLead[0] + ", " + baseLead[1] + ", " + baseLead[2] + " [" + f.parts + "]");
+            DominatorClient.chatFind("StashFinder", "Found Stash (" + baseScore + " pts)", baseLead[0], baseLead[1], baseLead[2], f.parts);
         }
 
         if (pb && bypassScore >= DominatorConfig.dsMinScore) {
@@ -350,7 +350,7 @@ public final class Scan {
             baseFinds.add(f);
             if (baseFinds.size() > 100) baseFinds.remove(0);
             WebhookAlert.sendFind(f);
-            DominatorClient.log("Player Bypass (" + bypassScore + " pts) @ " + bypassLead[0] + ", " + bypassLead[1] + ", " + bypassLead[2] + " [" + f.parts + "]");
+            DominatorClient.chatFind("PlayerBypass", "Flagged Chunk (" + bypassScore + " pts)", bypassLead[0], bypassLead[1], bypassLead[2], f.parts);
         }
 
         if (pb && !maskedNow && pending.size() < 32) {
