@@ -44,7 +44,9 @@ public final class Scan {
 
     private static final Deque<Long> scanQueue = new ArrayDeque<>(32);
     private static final Set<BlockPos> stasisFlagged = ConcurrentHashMap.newKeySet();
+    private static final Set<BlockPos> soundFlagged = ConcurrentHashMap.newKeySet();
     private static final Map<BlockPos, Integer> bubbleCounts = new ConcurrentHashMap<>();
+    private static final Map<BlockPos, Integer> soundCounts = new ConcurrentHashMap<>();
 
     private static final String[][] STASH_RULES = {
         { "shulker_box", "8" }, { "ender_chest", "5" }, { "chest", "3" }, { "barrel", "3" },
@@ -104,19 +106,30 @@ public final class Scan {
         if (errors++ < 3) DominatorClient.log("scan error: " + t);
     }
 
+    public static void clearFinds() {
+        baseFinds.clear();
+        stasisFlagged.clear();
+        soundFlagged.clear();
+        bubbleCounts.clear();
+        soundCounts.clear();
+        DominatorClient.log("Cleared all flagged finds and waypoints.");
+    }
+
     public static void onPacketReceive(Object packet) {
-        if (!DominatorConfig.deepslateEnabled || !DominatorConfig.dsEntityLeaks) return;
+        if (!DominatorConfig.deepslateEnabled) return;
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.world == null || client.player == null) return;
 
         int maxY = DominatorConfig.dsMaxY;
 
-        if (packet instanceof EntitySpawnS2CPacket spawn) {
+        if (DominatorConfig.dsEntityLeaks && packet instanceof EntitySpawnS2CPacket spawn) {
             if (spawn.getEntityType() == EntityType.ENDER_PEARL) {
                 BlockPos pos = BlockPos.ofFloored(spawn.getX(), spawn.getY(), spawn.getZ());
                 flagStasis(client, pos, "Ender Pearl", 25);
             }
-        } else if (packet instanceof ParticleS2CPacket particle) {
+        }
+
+        if (DominatorConfig.dsEntityLeaks && packet instanceof ParticleS2CPacket particle) {
             if (particle.getY() <= maxY && particle.getParameters().getType() == ParticleTypes.BUBBLE_COLUMN_UP) {
                 BlockPos pos = BlockPos.ofFloored(particle.getX(), particle.getY(), particle.getZ());
                 int count = bubbleCounts.merge(pos, 1, Integer::sum);
@@ -124,10 +137,35 @@ public final class Scan {
                     flagStasis(client, pos, "Bubble Column", 18);
                 }
             }
-        } else if (packet instanceof PlaySoundS2CPacket sound) {
-            if (sound.getY() <= maxY && sound.getSound().value() == SoundEvents.BLOCK_BUBBLE_COLUMN_UPWARDS_AMBIENT) {
-                BlockPos pos = BlockPos.ofFloored(sound.getX(), sound.getY(), sound.getZ());
+        }
+
+        if (DominatorConfig.soundRadarEnabled && packet instanceof PlaySoundS2CPacket sound) {
+            if (sound.getY() > maxY) return;
+            var snd = sound.getSound().value();
+            BlockPos pos = BlockPos.ofFloored(sound.getX(), sound.getY(), sound.getZ());
+
+            if (snd == SoundEvents.BLOCK_BUBBLE_COLUMN_UPWARDS_AMBIENT) {
                 flagStasis(client, pos, "Bubble Sound", 16);
+                return;
+            }
+
+            String farmType = null;
+            if (snd == SoundEvents.BLOCK_PISTON_EXTEND || snd == SoundEvents.BLOCK_PISTON_CONTRACT) {
+                farmType = "Piston Farm";
+            } else if (snd == SoundEvents.BLOCK_DISPENSER_DISPENSE || snd == SoundEvents.BLOCK_DISPENSER_LAUNCH) {
+                farmType = "Dispenser Farm";
+            } else if (snd == SoundEvents.ENTITY_MINECART_RIDING) {
+                farmType = "Hopper Minecart";
+            } else if (snd == SoundEvents.ENTITY_VILLAGER_AMBIENT || snd == SoundEvents.ENTITY_VILLAGER_TRADE) {
+                farmType = "Villager Hall";
+            }
+
+            if (farmType != null) {
+                BlockPos bucket = new BlockPos(pos.getX() & ~3, pos.getY() & ~3, pos.getZ() & ~3);
+                int hits = soundCounts.merge(bucket, 1, Integer::sum);
+                if (hits >= DominatorConfig.soundThreshold && soundFlagged.add(bucket)) {
+                    flagStasis(client, pos, farmType, 20);
+                }
             }
         }
     }
@@ -149,7 +187,8 @@ public final class Scan {
 
             leakHits++;
             shadowHits++;
-            DominatorClient.log("Stasis (" + label + ") @ " + pos.getX() + ", " + pos.getY() + ", " + pos.getZ());
+            WebhookAlert.sendFind(f);
+            DominatorClient.log("Stasis/Radar (" + label + ") @ " + pos.getX() + ", " + pos.getY() + ", " + pos.getZ());
         });
     }
 
@@ -300,6 +339,7 @@ public final class Scan {
             Find f = build(client, dim, cx, cz, baseScore, "STASH", baseParts, baseLead, maskedNow);
             baseFinds.add(f);
             if (baseFinds.size() > 100) baseFinds.remove(0);
+            WebhookAlert.sendFind(f);
             DominatorClient.log("Stash (" + baseScore + " pts) @ " + baseLead[0] + ", " + baseLead[1] + ", " + baseLead[2] + " [" + f.parts + "]");
         }
 
@@ -309,6 +349,7 @@ public final class Scan {
             Find f = build(client, dim, cx, cz, bypassScore, "BYPASS", bypassParts, bypassLead, maskedNow);
             baseFinds.add(f);
             if (baseFinds.size() > 100) baseFinds.remove(0);
+            WebhookAlert.sendFind(f);
             DominatorClient.log("Player Bypass (" + bypassScore + " pts) @ " + bypassLead[0] + ", " + bypassLead[1] + ", " + bypassLead[2] + " [" + f.parts + "]");
         }
 
@@ -367,12 +408,15 @@ public final class Scan {
                 pending.clear();
                 entityLeaks.clear();
                 stasisFlagged.clear();
+                soundFlagged.clear();
                 bubbleCounts.clear();
+                soundCounts.clear();
                 return;
             }
 
             if (tickCounter % 100 == 0) {
                 bubbleCounts.clear();
+                soundCounts.clear();
             }
 
             int budget = Math.min(1, PerfBoost.scanBudget());
